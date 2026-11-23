@@ -105,4 +105,9 @@ F3 OSNAP · F8 ORTHO · F9 GRID · ←/→ เปลี่ยนหน้า · 
 - งาน: ไฟล์ `.pclayout` = JSON {app:'pdfcad-layout', pdf base64, tpl base64, data = backupObj + media} (`saveProject`/`openProject`) · ลาก .pclayout/.dxf/manifest+png มาวางได้
 - ค่าเริ่มต้นต่างจาก PDF Cad: ปากกาสีดำ หนา 0.5 (สไลเดอร์ 0.1–5) · PDF สี ไม่ใส่เลข/หน้าสรุป/หน้า AI เว้นแต่ติ๊ก · ชื่อไฟล์ `.pdf` / `_เส้นดำ.pdf`
 - ทดสอบ: `CHROME=/usr/bin/google-chrome python dev/test_layout.py` (ใช้ `dev/layout_assets/`: แม่แบบ A3, DXF แปลน 1:100, ชุดส่งออก DBK BIM ปลอม) ต้อง `ALL PASS`, `page errors: none`, `outside requests: none` แล้วเปิดดู PDF ใน `dev/out/`
-- ยังไม่ได้ทำ (รอเจ้าของสั่ง): ตาราง, เส้นบอกขนาดแบบผูกกับ viewport, ส่งออก DXF, ส่งออกเส้น markup เป็นเวกเตอร์, ชั้นแสดงผลเส้นหนา/บางตามสไตล์ LayOut
+- **แก้เส้นแบบ AutoCAD** (23 พ.ย.) ปุ่มในแถบล่าง + คีย์ **J ตัด (Trim)** · **N ยืด (Extend)** · **O ออฟเซ็ต (Offset)** · state `S.ed {kind, stage, m, a}` จัดการใน pointerdown ก่อนเครื่องมืออื่น · Enter/คลิกขวา/Esc = จบ
+  - ตัด: คลิกส่วนที่จะทิ้ง ตัดถึงจุดตัดใกล้สุดทั้งสองข้าง (`edCutters` = markup + เส้น DXF ใน viewport ที่ครอปแล้ว `vpAllSegs`/`clipSeg` + เส้น PDF จาก OSNAP) · สี่เหลี่ยม/ปากกาถูกแตกเป็นเส้นตรงก่อน (`explodeToLines`) · ไม่มีเส้นตัดผ่าน = ลบทั้งเส้น
+  - ยืด: ปลายที่ใกล้จุดคลิกยืดไปชนเส้นถัดไป (เฉพาะเส้นตรง) · ออฟเซ็ต: ถามระยะเป็นเมตรตามมาตราส่วนหน้า (`S.offM`) → คลิกเส้น/สี่เหลี่ยม/วงกลม/ปากกา → คลิกด้าน
+- **ส่งออก DXF** (เมนู งาน ▾ → หน้านี้ / ทุกหน้า) `exportDxf`: R12 ENTITIES เท่านั้น หน่วย มม.กระดาษ จุด 0,0 = มุมล่างซ้ายหน้า (ทุกหน้าเรียงซ้าย→ขวา ห่าง 20 มม.) · LINE/CIRCLE/TEXT ตามเลเยอร์ · DXF ใน viewport ส่งออกเฉพาะส่วนที่อยู่ในกรอบ · ภาษาไทยเป็น `\U+XXXX` · รูป/ฉาก SketchUp/เฟอร์นิเจอร์แบบภาพไม่รวม
+- ทดสอบฟีเจอร์นี้: `CHROME=/usr/bin/google-chrome python dev/test_edit.py` (ต้อง ALL PASS) · ระวัง: ใน `page.evaluate` อย่าคืนค่าเป็นฟังก์ชัน (ต่อท้าย `; 0`) ไม่งั้นค้าง
+- ยังไม่ได้ทำ (รอเจ้าของสั่ง): ตาราง, เส้นบอกขนาดแบบผูกกับ viewport, ส่งออกเส้น markup เป็นเวกเตอร์ใน PDF, ชั้นแสดงผลเส้นหนา/บางตามสไตล์ LayOut, ยืดเส้นปากกา/โค้ง, fillet/chamfer

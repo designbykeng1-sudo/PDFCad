@@ -175,7 +175,7 @@ button.tog.on{background:#e7f0ff;border-color:var(--sel);color:var(--sel)}
       <button class="pri" id="bExportClean" title="ทุกเส้นสีดำ พร้อมพิมพ์/ส่งงาน · ไม่มีเลข ไม่มีหน้าเพิ่ม">PDF เส้นดำ</button>
       <button class="pri" id="bExport" style="background:#c0392b;border-color:#c0392b" title="ส่งออกตามสีที่วาด (ตัวเลือกเพิ่มเติมอยู่แผงขวา)">PDF สี</button>
       <div id="fileMenu" style="position:relative"><button id="bFileMenu" title="สำรองงาน / นำเข้า / รายการ csv">งาน ▾</button>
-        <div id="fileMenuPop" class="pop"><button id="bJson" title="ข้อมูลสำรองสำหรับเปิดแก้ต่อ">สำรองงาน (.json)</button><button id="bImport" title="เปิดข้อมูลสำรอง .json เพื่อแก้ต่อ">นำเข้างาน (.json)</button><button id="bCsv" title="รายการแก้ไขเปิดใน Excel">รายการแก้ไข (.csv)</button></div></div>
+        <div id="fileMenuPop" class="pop"><button id="bJson" title="ข้อมูลสำรองสำหรับเปิดแก้ต่อ">สำรองงาน (.json)</button><button id="bImport" title="เปิดข้อมูลสำรอง .json เพื่อแก้ต่อ">นำเข้างาน (.json)</button><button id="bCsv" title="รายการแก้ไขเปิดใน Excel">รายการแก้ไข (.csv)</button><button id="bDxfOut" title="เส้น ข้อความ และ DXF ที่แทรกไว้ เป็นไฟล์ DXF (มม.กระดาษ) เปิดใน AutoCAD / LayOut ได้">ส่งออก DXF (หน้านี้)</button><button id="bDxfAll" title="ทุกหน้าในไฟล์ DXF เดียว เรียงซ้ายไปขวา">ส่งออก DXF (ทุกหน้า)</button></div></div>
     </div>
     <span id="status"></span>
   </div>
@@ -211,6 +211,10 @@ button.tog.on{background:#e7f0ff;border-color:var(--sel);color:var(--sel)}
       <span class="slbl">มาตราส่วน</span><select id="pScale" title="มาตราส่วนของหน้านี้ (ใช้คิดระยะจริง)"><option value="20">1:20</option><option value="25">1:25</option><option value="50">1:50</option><option value="75">1:75</option><option value="100" selected>1:100</option><option value="200">1:200</option><option value="cal">เทียบจากระยะจริง</option></select>
       <button class="tog" id="sbDim" title="วัดระยะ (D): คลิกจุดเริ่ม → คลิกจุดปลาย">📏 วัดระยะ D</button>
       <button class="tog" id="sbCal" title="เทียบระยะ (K): ลากบนเส้นที่รู้ระยะจริง แล้วกรอกเมตร">เทียบระยะ K</button>
+      <span class="ssep"></span>
+      <button class="tog" id="sbTrim" title="ตัดเส้น (J): คลิกส่วนของเส้นที่จะตัดทิ้ง — ตัดถึงเส้นที่ตัดผ่าน">✂ ตัด J</button>
+      <button class="tog" id="sbExt" title="ยืดเส้น (N): คลิกใกล้ปลายเส้นที่จะยืด — ยืดไปชนเส้นถัดไป">↦ ยืด N</button>
+      <button class="tog" id="sbOff" title="ออฟเซ็ต (O): ใส่ระยะ → คลิกเส้น → คลิกด้านที่จะวาง">⇉ ออฟเซ็ต O</button>
     </div>
     <div id="hint"></div>
   </div>
@@ -1813,6 +1817,7 @@ async function finishTemp(chain) {
 }
 $('ov').addEventListener('pointerdown', e => {
   if (!S.pdf) return;
+  if (S.ed) { if (e.button === 2) { edEnd(); return; } if (e.button === 0) { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); const [rx, ry] = toUnits(e); edClick(rx, ry); return; } }
   if (S.cmd) {
     if (e.button === 2) { if (S.cmd.stage === 'sel') cmdConfirmSel(); else if (S.cmd.kind === 'copy' && S.cmd.stage === 'dest') endCmd(); else endCmd('ยกเลิกคำสั่ง'); return; }
     if (e.button === 0 && S.cmd.stage !== 'sel') { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); const [rx, ry] = toUnits(e); cmdClick(rx, ry); return; }
@@ -1968,12 +1973,188 @@ function startCmd(kind) {
   cmdHint(); syncPanel(); renderList(); redraw();
 }
 // Esc: cancel everything (command, drawing in progress, selection) and go back to the select tool
+
+// ---------------------------------------------------------------- ตัด (J) / ยืด (N) / ออฟเซ็ต (O) แบบ AutoCAD
+const ED_TH = {trim: 'ตัดเส้น', extend: 'ยืดเส้น', offset: 'ออฟเซ็ต'};
+function edBtns() { [['sbTrim', 'trim'], ['sbExt', 'extend'], ['sbOff', 'offset']].forEach(([id, k]) => { const b = $(id); if (b) b.classList.toggle('on', !!(S.ed && S.ed.kind === k)); }); }
+function edHint() {
+  if (!S.ed) { hint(''); return; }
+  const k = S.ed.kind;
+  hint(k === 'trim' ? 'ตัดเส้น: คลิกส่วนของเส้นที่จะตัดทิ้ง (เส้นตรง / สี่เหลี่ยม / ปากกา) · Enter / คลิกขวา / Esc = จบ'
+    : k === 'extend' ? 'ยืดเส้น: คลิกใกล้ปลายเส้นตรงที่จะยืดไปชนเส้นถัดไป · Enter / คลิกขวา / Esc = จบ'
+    : S.ed.stage === 'pick' ? `ออฟเซ็ต ${S.ed.m} ม.: คลิกเส้นตรง / สี่เหลี่ยม / วงกลม / ปากกาที่จะออฟเซ็ต` : `ออฟเซ็ต ${S.ed.m} ม.: คลิกด้านที่จะวางเส้นใหม่`);
+}
+async function edStart(kind) {
+  if (!S.pdf) return;
+  if (S.cmd) endCmd(); temp = null;
+  if (S.ed && S.ed.kind === kind) { edEnd(); return; }
+  S.ed = {kind, stage: 'pick'};
+  if (kind === 'offset') {
+    const v = await ask('ระยะออฟเซ็ต (เมตร ตามมาตราส่วนหน้านี้)', String(S.offM || 0.1), false);
+    const m = parseFloat(String(v || '').replace(',', '.'));
+    if (!(m > 0)) { edEnd(); return; }
+    S.offM = m; S.ed.m = m;
+  }
+  setTool('select'); setSel([]); edBtns(); edHint(); redraw();
+}
+function edEnd() { S.ed = null; edBtns(); hint(''); redraw(); }
+function edTargets() { return S.anns.filter(a => editable(a) && ['line', 'pen', 'rectl', 'circle'].includes(a.type)); }
+function edPick(x, y, types) {
+  const tol = 8 / S.zoom; let best = null, bd = tol;
+  for (const a of edTargets()) { if (!types.includes(a.type)) continue; for (const g of annSegs(a)) { const d = distSeg(x, y, g[0], g[1], g[2], g[3]); if (d < bd) { bd = d; best = {a, g}; } } }
+  return best;
+}
+// every segment on this page that can cut / stop a line (markups, DXF in viewports, PDF vector lines)
+function edCutters(skipId) {
+  const out = [];
+  for (const a of S.anns) { if (!onPg(a) || a.id === skipId) continue; if (a.type === 'vp') { for (const g of vpAllSegs(a)) out.push(g); continue; } for (const g of annSegs(a)) out.push(g); }
+  const rec = S.snapPdf && S.osn[S.page];
+  if (rec && rec.ready && rec.S) for (let i = 0; i + 3 < rec.S.length; i += 4) out.push([rec.S[i], rec.S[i + 1], rec.S[i + 2], rec.S[i + 3]]);
+  return out;
+}
+function vpAllSegs(a) {
+  const M = S.media[a.mid]; if (!M || M.type !== 'dxf') return [];
+  const [ox, oy, f] = vpOrigin(a), out = [], x0 = a.x, y0 = a.y, x1 = a.x + a.w, y1 = a.y + a.h;
+  for (const pl of M.pl) for (let i = 2; i + 1 < pl.length; i += 2) {
+    const g = [ox + pl[i - 2] * f, oy + pl[i - 1] * f, ox + pl[i] * f, oy + pl[i + 1] * f];
+    const c = clipSeg(g, x0, y0, x1, y1); if (c) out.push(c);
+  }
+  return out;
+}
+// Liang–Barsky clip of a segment to a rectangle
+function clipSeg(g, xmin, ymin, xmax, ymax) {
+  let [x1, y1, x2, y2] = g, t0 = 0, t1 = 1; const dx = x2 - x1, dy = y2 - y1;
+  for (const [p, q] of [[-dx, x1 - xmin], [dx, xmax - x1], [-dy, y1 - ymin], [dy, ymax - y1]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+  }
+  return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+}
+// parameter t along p→q where it meets segment g (u in [0,1] on g); null if parallel / misses
+function edHit(p, q, g, allowOut) {
+  const rx = q[0] - p[0], ry = q[1] - p[1], sx = g[2] - g[0], sy = g[3] - g[1], den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((g[0] - p[0]) * sy - (g[1] - p[1]) * sx) / den, u = ((g[0] - p[0]) * ry - (g[1] - p[1]) * rx) / den;
+  if (u < -1e-6 || u > 1 + 1e-6) return null;
+  if (!allowOut && (t <= 1e-6 || t >= 1 - 1e-6)) return null;
+  return t;
+}
+function lineLike(src, x1, y1, x2, y2) { const n = clone(src); delete n.pts; delete n.x; delete n.y; delete n.w; delete n.h; delete n.r; return Object.assign(n, {type: 'line', id: uid(), x1, y1, x2, y2}); }
+// rectangle / pen polyline → separate lines (so one side can be trimmed)
+function explodeToLines(a) {
+  const segs = annSegs(a).filter(g => Math.hypot(g[2] - g[0], g[3] - g[1]) > 0.01);
+  const lines = segs.map(g => { const n = lineLike(a, g[0], g[1], g[2], g[3]); n.no = S.nextNo++; return n; });
+  const i = S.anns.indexOf(a); S.anns.splice(i, 1, ...lines);
+  return lines;
+}
+function edClick(x, y) {
+  const k = S.ed.kind;
+  if (k === 'trim') {
+    const hitp = edPick(x, y, ['line', 'pen', 'rectl']); if (!hitp) { toast('คลิกบนเส้นที่จะตัด'); return; }
+    pushUndo();
+    let a = hitp.a;
+    if (a.type !== 'line') { const lines = explodeToLines(a); a = lines.reduce((b, l) => distSeg(x, y, l.x1, l.y1, l.x2, l.y2) < distSeg(x, y, b.x1, b.y1, b.x2, b.y2) ? l : b, lines[0]); }
+    const p = [a.x1, a.y1], q = [a.x2, a.y2], L2 = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+    const tc = Math.max(0, Math.min(1, ((x - p[0]) * (q[0] - p[0]) + (y - p[1]) * (q[1] - p[1])) / (L2 || 1)));
+    const ts = []; for (const g of edCutters(a.id)) { const t = edHit(p, q, g, false); if (t !== null) ts.push(t); }
+    const lo = Math.max(0, ...ts.filter(t => t < tc)), hi = Math.min(1, ...ts.filter(t => t > tc));
+    if (!ts.length) { S.anns = S.anns.filter(b => b.id !== a.id); toast('ไม่มีเส้นตัดผ่าน — ลบทั้งเส้น'); }
+    else {
+      const P = (t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], parts = [];
+      if (lo > 1e-6) parts.push([0, lo]); if (hi < 1 - 1e-6) parts.push([hi, 1]);
+      const i = S.anns.indexOf(a);
+      const repl = parts.map((r, j) => { const n = j === 0 ? a : lineLike(a, 0, 0, 0, 0); const A = P(r[0]), B = P(r[1]); Object.assign(n, {x1: A[0], y1: A[1], x2: B[0], y2: B[1]}); if (j) n.no = S.nextNo++; return n; });
+      S.anns.splice(i, 1, ...repl);
+    }
+    save(); renderList(); redraw(); return;
+  }
+  if (k === 'extend') {
+    const hitp = edPick(x, y, ['line']); if (!hitp) { toast('คลิกใกล้ปลายเส้นตรงที่จะยืด'); return; }
+    const a = hitp.a, d1 = Math.hypot(x - a.x1, y - a.y1), d2 = Math.hypot(x - a.x2, y - a.y2);
+    const end = d2 <= d1 ? 2 : 1, p = end === 2 ? [a.x1, a.y1] : [a.x2, a.y2], q = end === 2 ? [a.x2, a.y2] : [a.x1, a.y1];
+    let best = Infinity;
+    for (const g of edCutters(a.id)) { const t = edHit(p, q, g, true); if (t !== null && t > 1 + 1e-6 && t < best) best = t; }
+    if (!isFinite(best)) { toast('ไม่เจอเส้นให้ยืดไปชน'); return; }
+    pushUndo();
+    const nx = p[0] + (q[0] - p[0]) * best, ny = p[1] + (q[1] - p[1]) * best;
+    if (end === 2) { a.x2 = nx; a.y2 = ny; } else { a.x1 = nx; a.y1 = ny; }
+    save(); renderList(); redraw(); return;
+  }
+  if (k === 'offset') {
+    if (S.ed.stage === 'pick') { const hitp = edPick(x, y, ['line', 'pen', 'rectl', 'circle']); if (!hitp) { toast('คลิกเส้นที่จะออฟเซ็ต'); return; } S.ed.a = hitp.a.id; S.ed.stage = 'side'; setSel([hitp.a.id]); edHint(); redraw(); return; }
+    const a = S.anns.find(b => b.id === S.ed.a); if (!a) { S.ed.stage = 'pick'; edHint(); return; }
+    const d = S.ed.m * ptsPerM(S.page);
+    pushUndo();
+    const n = clone(a); n.id = uid(); n.no = S.nextNo++;
+    if (a.type === 'line') {
+      const l = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) || 1, nx = -(a.y2 - a.y1) / l, ny = (a.x2 - a.x1) / l;
+      const sgn = ((x - a.x1) * nx + (y - a.y1) * ny) >= 0 ? 1 : -1;
+      Object.assign(n, {x1: a.x1 + nx * d * sgn, y1: a.y1 + ny * d * sgn, x2: a.x2 + nx * d * sgn, y2: a.y2 + ny * d * sgn});
+    } else if (a.type === 'circle') {
+      const out = Math.hypot(x - a.x, y - a.y) > a.r; n.r = Math.max(0.5, a.r + (out ? d : -d));
+    } else if (a.type === 'rectl') {
+      const b = bbox(a), inside = x > b[0] && x < b[2] && y > b[1] && y < b[3], s2 = inside ? -d : d;
+      const keys = Object.keys(a);
+      if ('w' in a && 'h' in a) { n.x = a.x - s2; n.y = a.y - s2; n.w = Math.max(1, a.w + 2 * s2); n.h = Math.max(1, a.h + 2 * s2); }
+      else if (keys.includes('x1')) { const X0 = Math.min(a.x1, a.x2), X1 = Math.max(a.x1, a.x2), Y0 = Math.min(a.y1, a.y2), Y1 = Math.max(a.y1, a.y2); Object.assign(n, {x1: X0 - s2, y1: Y0 - s2, x2: X1 + s2, y2: Y1 + s2}); }
+    } else if (a.type === 'pen') {
+      // simple polyline offset: shift each vertex along the averaged normal of its segments
+      const P = a.pts, m = P.length, N = [];
+      for (let i = 0; i < m - 1; i++) { const l = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) || 1; N.push([-(P[i + 1][1] - P[i][1]) / l, (P[i + 1][0] - P[i][0]) / l]); }
+      let near = 0, bd = Infinity; for (let i = 0; i < m - 1; i++) { const dd = distSeg(x, y, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1]); if (dd < bd) { bd = dd; near = i; } }
+      const sgn = ((x - P[near][0]) * N[near][0] + (y - P[near][1]) * N[near][1]) >= 0 ? 1 : -1;
+      n.pts = P.map((pt, i) => { const a1 = N[Math.max(0, i - 1)], a2 = N[Math.min(N.length - 1, i)]; let vx = a1[0] + a2[0], vy = a1[1] + a2[1]; const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl; const cos = Math.max(0.3, vx * a2[0] + vy * a2[1]); return [pt[0] + vx * d * sgn / cos, pt[1] + vy * d * sgn / cos]; });
+    }
+    S.anns.push(n); setSel([]); S.ed.stage = 'pick'; edHint(); save(); renderList(); redraw(); return;
+  }
+}
+
+// ---------------------------------------------------------------- ส่งออก DXF (มม. บนกระดาษ, จุด 0,0 = มุมล่างซ้ายของหน้า)
+function dxfStr(t) { return String(t).replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7e]/g, c => '\\U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')); }
+function dxfLayer(a) { const l = lyOf(a.layer); return dxfStr((l && l.name) || '0').replace(/[<>\/\\":;?*|=`]/g, '_') || '0'; }
+function dxfPage(p, ox, out) {
+  const H = S.pages[p].h, X = (x) => (ox + x / PT_PER_MM).toFixed(3), Y = (y) => ((H - y) / PT_PER_MM).toFixed(3);
+  const line = (L, x1, y1, x2, y2) => out.push(`0\nLINE\n8\n${L}\n10\n${X(x1)}\n20\n${Y(y1)}\n30\n0\n11\n${X(x2)}\n21\n${Y(y2)}\n31\n0`);
+  const text = (L, x, y, h, str, rot = 0) => out.push(`0\nTEXT\n8\n${L}\n10\n${X(x)}\n20\n${Y(y)}\n30\n0\n40\n${(h / PT_PER_MM).toFixed(2)}\n1\n${dxfStr(str)}\n50\n${(-rot || 0).toFixed(2)}`);
+  let n = 0;
+  for (const a of S.anns) {
+    if (!onPg(a, p) || a.type === 'wipe') continue;
+    const L = dxfLayer(a);
+    if (a.type === 'vp') {
+      const M = S.media[a.mid]; if (!M || M.type !== 'dxf') continue;
+      for (const g of vpAllSegs(a)) { line(L, ...g); n++; }
+      const [vx, vy, f] = vpOrigin(a);
+      for (const t of M.tx || []) { const tx = vx + t[0] * f, ty = vy + t[1] * f; if (tx >= a.x && tx <= a.x + a.w && ty >= a.y && ty <= a.y + a.h) { text(L, tx, ty, t[2] * f, t[4], t[3]); n++; } }
+      if (a.frame) { const b = [a.x, a.y, a.x + a.w, a.y + a.h]; line(L, b[0], b[1], b[2], b[1]); line(L, b[2], b[1], b[2], b[3]); line(L, b[2], b[3], b[0], b[3]); line(L, b[0], b[3], b[0], b[1]); }
+      continue;
+    }
+    if (a.type === 'circle') { out.push(`0\nCIRCLE\n8\n${L}\n10\n${X(a.x)}\n20\n${Y(a.y)}\n30\n0\n40\n${(a.r / PT_PER_MM).toFixed(3)}`); n++; continue; }
+    if (a.type === 'text' && a.text) { const lines = String(a.text).split('\n'); const h = a.size || 10; lines.forEach((t, i) => text(L, a.x, a.y + h * (i + 1) * 1.25, h, t)); n++; continue; }
+    const segs = annSegs(a);
+    for (const g of segs) line(L, ...g);
+    if (segs.length) n++;
+    if ((a.type === 'arrow' || a.type === 'sym' || a.type === 'cloud') && a.text) { const b = bbox(a); text(L, b[0], b[3], a.size || 10, a.text); }
+    if (a.type === 'dim') { const lm = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) / ptsPerM(p); text(L, (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2 - 3, 2.5 * PT_PER_MM, lm.toFixed(2)); }
+  }
+  return n;
+}
+function exportDxf(all) {
+  if (!S.pdf) return toast('ยังไม่ได้เปิดงาน');
+  const out = [], pages = all ? Array.from({length: S.n}, (_, i) => i + 1) : [S.page];
+  let ox = 0, n = 0;
+  for (const p of pages) { n += dxfPage(p, ox, out); ox += S.pages[p].w / PT_PER_MM + 20; }
+  if (!n) return toast('หน้านี้ยังไม่มีเส้นให้ส่งออก');
+  const txt = `0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${out.join('\n')}\n0\nENDSEC\n0\nEOF\n`;
+  saveFile(baseName() + (all ? '' : '_หน้า' + S.page) + '.dxf', txt, 'application/dxf');
+  toast(`ส่งออก DXF แล้ว ${n} รายการ (หน่วย มม. ขนาดกระดาษ) — รูปภาพ/ฉาก SketchUp ไม่รวมใน DXF`, 4000);
+}
+
 function cancelAll() {
   if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
   if (drag && drag.move) { for (const [g, o] of drag.group) { for (const kk of Object.keys(g)) if (!(kk in o)) delete g[kk]; Object.assign(g, clone(o)); } S.undo.pop(); }
   if (drag && drag.erase && drag.changed) { save(); renderList(); }
   if (drag && drag.handle) { const o = JSON.parse(S.undo.pop()); S.anns = o.a; S.nextNo = o.n; S.scales = o.s; }
-  temp = null; drag = null; S.cmd = null; S.hover = null; S.eraser = null;
+  temp = null; drag = null; S.cmd = null; S.hover = null; S.eraser = null; S.ed = null; edBtns();
   setSel([]); setTool('select'); hint(''); renderList();
 }
 function endCmd(msg) { S.cmd = null; cmdHint(); if (msg) toast(msg); redraw(); }
@@ -3009,6 +3190,9 @@ $('fileMenuPop').addEventListener('click', () => setTimeout(() => $('fileMenuPop
 $('bExport').onclick = $('bExport2').onclick = () => exportPdf('markup');
 $('bExportClean').onclick = $('bExportClean2').onclick = () => exportPdf('clean');
 $('bJson').onclick = () => { if (!S.pdf) return toast('ยังไม่ได้เปิด PDF'); saveFile(baseName() + '_markup_backup.json', JSON.stringify(backupObj(), null, 1), 'application/json'); };
+$('bDxfOut').onclick = () => { $('fileMenuPop').classList.remove('show'); exportDxf(false); };
+$('bDxfAll').onclick = () => { $('fileMenuPop').classList.remove('show'); exportDxf(true); };
+$('sbTrim').onclick = () => edStart('trim'); $('sbExt').onclick = () => edStart('extend'); $('sbOff').onclick = () => edStart('offset');
 $('bCsv').onclick = () => { if (!S.pdf) return toast('ยังไม่ได้เปิด PDF'); saveFile(baseName() + '_รายการแก้ไข.csv', csvText(), 'text/csv'); };
 $('oNum').onchange = redraw; $('oPrev').onchange = redraw;
 $('oBy').oninput = save;
@@ -3039,6 +3223,7 @@ window.addEventListener('keydown', e => {
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (S.cmd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (S.cmd.stage === 'sel') cmdConfirmSel(); else if (S.cmd.kind === 'copy' && S.cmd.stage === 'dest') endCmd(); return; }
+  if (S.ed && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); edEnd(); return; }
   if (e.key === ' ') { e.preventDefault(); setTool('select'); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); delSel(); return; }
 
@@ -3049,6 +3234,9 @@ window.addEventListener('keydown', e => {
   const furCtx = S.tool === 'fur' || S.tool === 'blk' || (curSel() && (curSel().type === 'fur' || curSel().type === 'blk'));
   if (kk === 'r' && furCtx) { rotateFur(e.shiftKey ? -1 : 1); return; }
   if (kk === 'm') { startCmd(e.shiftKey ? 'copy' : 'move'); return; }
+  if (kk === 'j') { edStart('trim'); return; }
+  if (kk === 'n') { edStart('extend'); return; }
+  if (kk === 'o') { edStart('offset'); return; }
   if (kk === 'i' && furCtx) { mirrorFur(); return; }
   if (kk === 'v') { setTool('select'); return; }
   const t = TOOLS.find(t => t[2].toLowerCase() === kk); if (t) { setTool(t[0]); return; }
