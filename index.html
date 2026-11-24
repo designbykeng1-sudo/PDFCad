@@ -253,6 +253,7 @@ button.tog.on{background:#e7f0ff;border-color:var(--sel);color:var(--sel)}
 <div id="credit">PDF Cad · พัฒนาโดย <b>4rch1.k3ng</b> นันทวัฒน์ ส.</div>
 <script type="text/plain" id="fontB64"></script>
 
+<script src="common.js?v=6c3c3a98"></script>
 <script>
 'use strict';
 // ================================================================ setup
@@ -303,30 +304,9 @@ let downloads = null;
 // ================================================================ utils
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = o => JSON.parse(JSON.stringify(o));
-function toast(t, ms = 2400) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => e.classList.remove('show'), ms); }
-function hint(t) { const h = $('hint'); if (t) { h.textContent = t; h.style.display = 'block'; } else h.style.display = 'none'; }
-function distSeg(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
-  let t = L ? ((px - x1) * dx + (py - y1) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-}
-function snap45(x1, y1, x2, y2) {
-  const a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1), s = Math.round(a / (Math.PI / 4)) * Math.PI / 4;
-  return [x1 + L * Math.cos(s), y1 + L * Math.sin(s)];
-}
-function ptsPerM(page) {
-  const sc = S.scales[page];
-  if (sc && sc.cal) return sc.cal;
-  const den = (sc && sc.den) || 100;
-  return 1000 / den * PT_PER_MM;
-}
 const mctx = document.createElement('canvas').getContext('2d');
-function measure(txt, size, bold) { mctx.font = `${bold ? 600 : 400} ${size}px ${FONT}`; return mctx.measureText(txt).width; }
-function textLines(t) { return String(t || '').split('\n'); }
 const len = a => Math.hypot(a.x2 - a.x1, a.y2 - a.y1);
 
-// ================================================================ ortho / snap
-function gridPt() { return S.gridM * ptsPerM(S.page); }
 function keyPts(a) {
   switch (a.type) {
     case 'line': case 'arrow': case 'dim': case 'wall': return [[a.x1, a.y1], [a.x2, a.y2]];
@@ -341,64 +321,6 @@ function keyPts(a) {
 }
 // ---- OSNAP: endpoints / midpoints / intersections / nearest of the PDF's own vector lines, cached per page in hash grids
 const OSN_CELL = 12;
-async function buildOsnap(n) {
-  if (S.osn[n]) return S.osn[n];
-  const rec = {pts: new Map(), segs: new Map(), S: [], count: 0, nseg: 0, ready: false}; S.osn[n] = rec;
-  try {
-    const pg = await S.pdf.getPage(n), vp = pg.getViewport({scale: 1}), ol = await pg.getOperatorList(), O = pdfjsLib.OPS;
-    const mul = (m, q) => [m[0] * q[0] + m[2] * q[1], m[1] * q[0] + m[3] * q[1], m[0] * q[2] + m[2] * q[3], m[1] * q[2] + m[3] * q[3], m[0] * q[4] + m[2] * q[5] + m[4], m[1] * q[4] + m[3] * q[5] + m[5]];
-    let ctm = [1, 0, 0, 1, 0, 0]; const stack = [], seen = new Set(), W = vp.width, H = vp.height, vm = vp.transform;
-    const tv = (x, y) => { const X = ctm[0] * x + ctm[2] * y + ctm[4], Y = ctm[1] * x + ctm[3] * y + ctm[5]; return [vm[0] * X + vm[2] * Y + vm[4], vm[1] * X + vm[3] * Y + vm[5]]; };
-    const inPage = (x, y) => x >= -2 && y >= -2 && x <= W + 2 && y <= H + 2;
-    const addPt = (vx, vy, kind) => {
-      if (rec.count > 400000 || !inPage(vx, vy)) return;
-      const k = Math.round(vx * 10) + ',' + Math.round(vy * 10) + kind; if (seen.has(k)) return; seen.add(k);
-      const ck = Math.floor(vx / OSN_CELL) + ',' + Math.floor(vy / OSN_CELL);
-      let arr = rec.pts.get(ck); if (!arr) rec.pts.set(ck, arr = []); arr.push([vx, vy, kind]); rec.count++;
-    };
-    const addSeg = (p, q, mid = true) => {
-      const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 0.4 || rec.nseg > 300000) return;
-      if (!inPage(p[0], p[1]) && !inPage(q[0], q[1]) && L < 50) return;
-      const si = rec.S.length; rec.S.push(p[0], p[1], q[0], q[1]); rec.nseg++;
-      if (mid && L > 3) addPt((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 'mid');
-      const steps = Math.ceil(L / (OSN_CELL * 0.5)); let last = '';
-      for (let i = 0; i <= steps; i++) {
-        const x = p[0] + (q[0] - p[0]) * i / steps, y = p[1] + (q[1] - p[1]) * i / steps; if (!inPage(x, y)) continue;
-        const ck = Math.floor(x / OSN_CELL) + ',' + Math.floor(y / OSN_CELL); if (ck === last) continue; last = ck;
-        let arr = rec.segs.get(ck); if (!arr) rec.segs.set(ck, arr = []); if (arr[arr.length - 1] !== si) arr.push(si);
-      }
-    };
-    const F = ol.fnArray, A = ol.argsArray;
-    for (let i = 0; i < F.length; i++) {
-      const fn = F[i], args = A[i];
-      if (fn === O.save) stack.push(ctm);
-      else if (fn === O.restore) ctm = stack.pop() || ctm;
-      else if (fn === O.transform) ctm = mul(ctm, args);
-      else if (fn === O.paintFormXObjectBegin) { stack.push(ctm); if (args && args[0]) ctm = mul(ctm, args[0]); }
-      else if (fn === O.paintFormXObjectEnd) ctm = stack.pop() || ctm;
-      else if (fn === O.constructPath) {
-        const ops = args[0], co = args[1]; let j = 0, cur = null, start = null, cu = null;
-        const bez = (p0, c1, c2, p3) => { let prev = p0; for (let k = 1; k <= 6; k++) { const t = k / 6, u = 1 - t; const q = [u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p3[0], u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p3[1]]; addSeg(prev, q, false); prev = q; } };
-        for (const op of ops) {
-          if (op === O.rectangle) {
-            const x = co[j], y = co[j + 1], w = co[j + 2], h = co[j + 3]; j += 4;
-            const P = [tv(x, y), tv(x + w, y), tv(x + w, y + h), tv(x, y + h)];
-            for (let k = 0; k < 4; k++) { addPt(P[k][0], P[k][1], 'end'); addSeg(P[k], P[(k + 1) % 4]); }
-            cur = start = P[0]; cu = [x, y];
-          } else if (op === O.moveTo) { cu = [co[j], co[j + 1]]; cur = start = tv(co[j], co[j + 1]); addPt(cur[0], cur[1], 'end'); j += 2; }
-          else if (op === O.lineTo) { const q = tv(co[j], co[j + 1]); cu = [co[j], co[j + 1]]; addPt(q[0], q[1], 'end'); if (cur) addSeg(cur, q); cur = q; j += 2; }
-          else if (op === O.curveTo) { const c1 = tv(co[j], co[j + 1]), c2 = tv(co[j + 2], co[j + 3]), q = tv(co[j + 4], co[j + 5]); cu = [co[j + 4], co[j + 5]]; addPt(q[0], q[1], 'end'); if (cur) bez(cur, c1, c2, q); cur = q; j += 6; }
-          else if (op === O.curveTo2) { const c2 = tv(co[j], co[j + 1]), q = tv(co[j + 2], co[j + 3]); cu = [co[j + 2], co[j + 3]]; addPt(q[0], q[1], 'end'); if (cur) bez(cur, cur, c2, q); cur = q; j += 4; }
-          else if (op === O.curveTo3) { const c1 = tv(co[j], co[j + 1]), q = tv(co[j + 2], co[j + 3]); cu = [co[j + 2], co[j + 3]]; addPt(q[0], q[1], 'end'); if (cur) bez(cur, c1, q, q); cur = q; j += 4; }
-          else if (op === O.closePath) { if (cur && start && (cur[0] !== start[0] || cur[1] !== start[1])) addSeg(cur, start); cur = start; }
-        }
-      }
-    }
-  } catch (e) { console.warn('osnap', e); }
-  rec.ready = true;
-  if (n === S.page) $('osnInfo').textContent = rec.count ? `OSNAP หน้านี้: ${rec.count.toLocaleString()} จุด · ${rec.nseg.toLocaleString()} เส้น` : 'หน้านี้ไม่มีเส้น vector ให้จับ (อาจเป็นภาพสแกน)';
-  return rec;
-}
 // segments of markups (for mid / nearest / intersection)
 function annSegs(a) {
   const out = [], L = (p, q) => out.push([p[0], p[1], q[0], q[1]]);
@@ -412,7 +334,6 @@ function annSegs(a) {
   }
   return out;
 }
-function skipped(a, skip) { return skip && (skip instanceof Set ? skip.has(a.id) : a.id === skip); }
 function osnapFind(x, y, tol, skip) {
   let best = null, bd = tol;
   const consider = (px, py, kind) => { const d = Math.hypot(px - x, py - y) * (kind === 'mid' ? 1.12 : 1); if (d < bd) { bd = d; best = [px, py, kind]; } };
@@ -454,66 +375,7 @@ function osnapFind(x, y, tol, skip) {
   }
   return np;
 }
-// returns [x, y, kind] ; from = base point for ortho.  OSNAP (F3) wins over ORTHO (F8), like AutoCAD
-function snapPt(x, y, from, skipId) {
-  if (S.snap) { const p = osnapFind(x, y, 10 / S.zoom, skipId); if (p) return p; }
-  let kind = '';
-  let diag = false;
-  if (S.ortho && from) {   // ORTHO: lock to the nearest of 0° / 45° / 90° / 135° …
-    const dx = x - from[0], dy = y - from[1], L = Math.hypot(dx, dy), t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
-    const ux = Math.round(Math.cos(t) * 1e9) / 1e9, uy = Math.round(Math.sin(t) * 1e9) / 1e9, d = dx * ux + dy * uy;
-    diag = ux !== 0 && uy !== 0; x = from[0] + ux * d; y = from[1] + uy * d;
-    if (!diag) { if (uy === 0) y = from[1]; else x = from[0]; }
-    if (diag && S.grid) { const g = gridPt(); if (g > 0.05) { const st = g * Math.SQRT2, dd = Math.round(d / st) * st; x = from[0] + ux * dd; y = from[1] + uy * dd; kind = 'grid'; } }
-  } else if (S.ortho && from) { if (Math.abs(x - from[0]) >= Math.abs(y - from[1])) y = from[1]; else x = from[0]; }
-  if (S.grid && !diag) {
-    const g = gridPt();
-    if (g > 0.05) {
-      if (S.ortho && from) { if (y === from[1]) x = Math.round(x / g) * g; else y = Math.round(y / g) * g; }
-      else { x = Math.round(x / g) * g; y = Math.round(y / g) * g; }
-      kind = 'grid';
-    }
-  }
-  return [x, y, kind];
-}
-function setOrtho(v) { S.ortho = v; $('bOrtho').classList.toggle('on', v); toast(v ? 'ORTHO เปิด: ล็อกแนวนอน / แนวตั้ง / เฉียง 45°' : 'ORTHO ปิด', 1400); }
-function setSnap(v) { S.snap = v; $('bSnap').classList.toggle('on', v); toast(v ? 'OSNAP เปิด: ปลาย/มุม · กึ่งกลาง · จุดตัด · บนเส้น' : 'OSNAP ปิด', 1400); if (v && S.pdf) buildOsnap(S.page); redraw(); }
-function setGrid(v) { S.grid = v; $('bGrid').classList.toggle('on', v); toast(v ? `GRID เปิด: ${S.gridM.toFixed(2)} ม.` : 'GRID ปิด', 1200); redraw(); }
 
-// ================================================================ furniture library (metres, centre origin, +y = front)
-function rrp(c, x, y, w, h, r) { r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
-function RR(c, x, y, w, h, r, fill = true) { c.beginPath(); rrp(c, x, y, w, h, r); if (fill) c.fill(); c.stroke(); }
-function EL(c, x, y, rx, ry, fill = true) { c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); if (fill) c.fill(); c.stroke(); }
-function LN(c, ...p) { c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.stroke(); }
-function thin(c, f = 0.55) { c.lineWidth = c._lw * f; }
-function base(c) { c.lineWidth = c._lw; }
-function chair(c, x, y, ang) {
-  c.save(); c.translate(x, y); c.rotate(ang);
-  RR(c, -0.21, -0.2, 0.42, 0.42, 0.06); thin(c); RR(c, -0.19, 0.12, 0.38, 0.07, 0.03); base(c); c.restore(); // back at +y (away)
-}
-function bed(c, W, D, n) {
-  const x0 = -W / 2, y0 = -D / 2;
-  RR(c, x0, y0, W, D, 0.03);
-  RR(c, x0, y0, W, 0.07, 0.01);
-  thin(c);
-  const pw = (W - 0.16 - (n - 1) * 0.06) / n;
-  for (let i = 0; i < n; i++) RR(c, x0 + 0.08 + i * (pw + 0.06), y0 + 0.12, pw, 0.3, 0.07);
-  const fy = y0 + 0.55;
-  RR(c, x0 + 0.03, fy, W - 0.06, D - 0.58, 0.04);
-  LN(c, x0 + 0.03, fy + 0.14, x0 + W - 0.03, fy + 0.14);
-  c.beginPath(); c.moveTo(x0 + W - 0.03, fy + 0.5); c.lineTo(x0 + W - 0.45, fy + 0.14); c.stroke();
-  base(c);
-}
-function sofa(c, W, D, n) {
-  const x0 = -W / 2, y0 = -D / 2, a = 0.17;
-  RR(c, x0, y0, W, D, 0.06);
-  thin(c);
-  RR(c, x0 + a, y0, W - 2 * a, 0.2, 0.04, false);
-  RR(c, x0, y0, a, D, 0.05, false); RR(c, x0 + W - a, y0, a, D, 0.05, false);
-  const sw = (W - 2 * a) / n;
-  for (let i = 0; i < n; i++) RR(c, x0 + a + i * sw + 0.01, y0 + 0.22, sw - 0.02, D - 0.26, 0.05);
-  base(c);
-}
 const FUR = {
   bed_k: {n: 'เตียงคิง 6 ฟุต', g: 'ห้องนอน', w: 1.90, d: 2.05, draw: c => bed(c, 1.90, 2.05, 2)},
   bed_q: {n: 'เตียง 5 ฟุต', g: 'ห้องนอน', w: 1.60, d: 2.05, draw: c => bed(c, 1.60, 2.05, 2)},
@@ -576,28 +438,6 @@ const FUR = {
     for (const [x, y, r] of [[x0 + 0.20, 0.20, 0.08], [x0 + 0.42, 0.20, 0.06], [x0 + 0.20, 0.50, 0.06], [x0 + 0.42, 0.50, 0.08]]) { EL_(c, x, y, r, false); EL_(c, x, y, r * 0.45, false); }
     LN(c, x0 + D, y0 + D, x0 + D + 0.02, y0 + D); base(c); }},
 };
-// ---- elevations (front 'f' / side 's'): local metres, x centred, y = -height (floor at y=0)
-function E(c, x0, z0, x1, z1, r = 0, fill = true) { RR(c, x0, -z1, x1 - x0, z1 - z0, r, fill); }
-function EV(c, x0, z0, x1, z1) { LN(c, x0, -z0, x1, -z1); }
-function EP(c, pts, fill = true) { c.beginPath(); pts.forEach(([x, z], i) => i ? c.lineTo(x, -z) : c.moveTo(x, -z)); c.closePath(); if (fill) c.fill(); c.stroke(); }
-function ECir(c, x, z, r, fill = true) { EL_(c, x, -z, r, fill); }
-function EL_(c, x, y, r, fill) { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); if (fill) c.fill(); c.stroke(); }
-function EPo(c, pts) { c.beginPath(); pts.forEach(([x, z], i) => i ? c.lineTo(x, -z) : c.moveTo(x, -z)); c.stroke(); }
-// path in elevation coords: ['M',x,z] ['L',x,z] ['C',x1,z1,x2,z2,x,z] ['Q',x1,z1,x,z] ['Z']
-function EB(c, P, fill = true, close = true) { c.beginPath(); for (const q of P) { const o = q[0], v = q.slice(1).map((n, i) => i % 2 ? -n : n); if (o === 'M') c.moveTo(...v); else if (o === 'L') c.lineTo(...v); else if (o === 'C') c.bezierCurveTo(...v); else if (o === 'Q') c.quadraticCurveTo(...v); } if (close) c.closePath(); if (fill && close) c.fill(); c.stroke(); }
-// faucet: front view (post + lever) / side view (gooseneck, spout toward +x)
-function tapF(c, x, z, h = 0.22) { thin(c, 0.75); E(c, x - 0.03, z, x + 0.03, z + 0.015, 0.004); E(c, x - 0.016, z + 0.015, x + 0.016, z + h, 0.008); EB(c, [['M', x - 0.028, z + h], ['L', x + 0.028, z + h], ['L', x + 0.022, z + h - 0.035], ['L', x - 0.022, z + h - 0.035]]); EPo(c, [[x + 0.016, z + h - 0.08], [x + 0.075, z + h - 0.055]]); base(c); }
-function tapS(c, x, z, h = 0.22, r = 0.13) { thin(c, 0.75); E(c, x - 0.03, z, x + 0.03, z + 0.015, 0.004); EB(c, [['M', x - 0.016, z + 0.015], ['L', x - 0.016, z + h], ['C', x - 0.016, z + h + 0.075, x + r, z + h + 0.075, x + r, z + h - 0.02], ['L', x + r, z + h - 0.05], ['L', x + r - 0.03, z + h - 0.05], ['L', x + r - 0.03, z + h - 0.02], ['C', x + r - 0.03, z + h + 0.045, x + 0.016, z + h + 0.045, x + 0.016, z + h], ['L', x + 0.016, z + 0.015]]); EPo(c, [[x - 0.016, z + h * 0.45], [x - 0.07, z + h * 0.45 + 0.04]]); base(c); }
-function dashed(c, on) { c.setLineDash(on ? [c._lw * 6, c._lw * 4] : []); }
-function sofaF(c, W, n) { const a = 0.17; E(c, -W / 2 + a, 0.40, W / 2 - a, 0.85, 0.05); E(c, -W / 2, 0.08, -W / 2 + a, 0.62, 0.05); E(c, W / 2 - a, 0.08, W / 2, 0.62, 0.05); const sw = (W - 2 * a) / n; for (let i = 0; i < n; i++) E(c, -W / 2 + a + i * sw + 0.005, 0.10, -W / 2 + a + (i + 1) * sw - 0.005, 0.45, 0.04); thin(c); E(c, -W / 2 + 0.05, 0, -W / 2 + 0.09, 0.08, 0); E(c, W / 2 - 0.09, 0, W / 2 - 0.05, 0.08, 0); base(c); }
-function sofaS(c, D) { E(c, -D / 2, 0.08, D / 2, 0.62, 0.06); thin(c); E(c, -D / 2, 0.10, -D / 2 + 0.22, 0.85, 0.06); E(c, -D / 2 + 0.22, 0.10, D / 2 - 0.02, 0.45, 0.04); E(c, -D / 2 + 0.05, 0, -D / 2 + 0.09, 0.08); E(c, D / 2 - 0.09, 0, D / 2 - 0.05, 0.08); base(c); }
-function bedF(c, W) { E(c, -W / 2, 0, W / 2, 1.10, 0.02); const n = W > 1.3 ? 2 : 1, pw = (W - 0.16 - (n - 1) * 0.06) / n; thin(c); for (let i = 0; i < n; i++) E(c, -W / 2 + 0.08 + i * (pw + 0.06), 0.55, -W / 2 + 0.08 + i * (pw + 0.06) + pw, 0.70, 0.06); base(c); E(c, -W / 2, 0.25, W / 2, 0.56, 0.04); E(c, -W / 2, 0.08, W / 2, 0.25, 0.01); thin(c); E(c, -W / 2 + 0.03, 0, -W / 2 + 0.08, 0.08); E(c, W / 2 - 0.08, 0, W / 2 - 0.03, 0.08); base(c); }
-function bedS(c, D) { E(c, -D / 2, 0, -D / 2 + 0.06, 1.10, 0.01); E(c, -D / 2 + 0.06, 0.08, D / 2, 0.25, 0.01); E(c, -D / 2 + 0.06, 0.25, D / 2, 0.56, 0.04); thin(c); E(c, -D / 2 + 0.10, 0.56, -D / 2 + 0.55, 0.70, 0.06); EB(c, [['M', -D / 2 + 0.60, 0.57], ['C', -D / 2 + 0.70, 0.62, D / 2 - 0.3, 0.61, D / 2 - 0.02, 0.60], ['Q', D / 2 + 0.03, 0.60, D / 2 + 0.03, 0.55], ['L', D / 2 + 0.03, 0.28]], false, false); base(c); }
-function chairF(c, x) { thin(c); E(c, x - 0.21, 0.45, x + 0.21, 0.92, 0.03); base(c); }
-function chairS(c, x, dir) { thin(c); E(c, x - 0.21, 0.43, x + 0.21, 0.47, 0.01); E(c, x - 0.19, 0, x - 0.17, 0.43, 0); E(c, x + 0.17, 0, x + 0.19, 0.43, 0); const bx = x - dir * 0.2; E(c, bx - 0.015, 0.47, bx + 0.015, 0.92, 0.01); base(c); }
-function tableF(c, W, h = 0.75) { E(c, -W / 2, h - 0.04, W / 2, h, 0.01); thin(c); E(c, -W / 2 + 0.04, 0, -W / 2 + 0.09, h - 0.04); E(c, W / 2 - 0.09, 0, W / 2 - 0.04, h - 0.04); base(c); }
-function cabinetF(c, W, H = 0.86, doors = 2) { E(c, -W / 2 + 0.02, 0, W / 2 - 0.02, 0.10); E(c, -W / 2, 0.10, W / 2, H); E(c, -W / 2 - 0.01, H, W / 2 + 0.01, H + 0.04); thin(c); for (let i = 1; i < doors; i++) EV(c, -W / 2 + W * i / doors, 0.12, -W / 2 + W * i / doors, H - 0.02); for (let i = 0; i < doors; i++) { const x = -W / 2 + W * (i + 0.5) / doors + (i % 2 ? -1 : 1) * W / doors * 0.35; EV(c, x, H - 0.16, x, H - 0.06); } base(c); }
-function cabinetS(c, D, H = 0.86) { EP(c, [[-D / 2, 0], [D / 2 - 0.06, 0], [D / 2 - 0.06, 0.10], [D / 2, 0.10], [D / 2, H], [-D / 2, H]]); E(c, -D / 2, H, D / 2 + 0.02, H + 0.04); }
 const FE = {
   bed_k: {f: {w: 1.90, h: 1.10, draw: c => bedF(c, 1.90)}, s: {w: 2.05, h: 1.10, draw: c => bedS(c, 2.05)}},
   bed_q: {f: {w: 1.60, h: 1.10, draw: c => bedF(c, 1.60)}, s: {w: 2.05, h: 1.10, draw: c => bedS(c, 2.05)}},
@@ -696,72 +536,7 @@ for (const k of Object.keys(DW)) FUR[k] = {n: DW[k].n, g: 'ประตู/ห�
 const FUR_G = ['ห้องนอน', 'นั่งเล่น', 'ทานอาหาร/ทำงาน', 'ครัว/ซักล้าง', 'ห้องน้ำ', 'ภายนอก/อื่นๆ', 'ประตู/หน้าต่าง (ปรับขนาดได้)'];
 const FUR_KEYS = Object.keys(FUR).map((k, i) => [k, i]).sort((a, b) => (FUR_G.indexOf(FUR[a[0]].g) - FUR_G.indexOf(FUR[b[0]].g)) || a[1] - b[1]).map(a => a[0]);
 const VIEW_TH = {p: 'แปลน', f: 'รูปด้านหน้า', s: 'รูปด้านข้าง'};
-function hasView(k, v) { if (v === 'p') return true; if (DW[k]) return v === 'f'; return !!(FE[k] && FE[k][v]); }
-function defP(k) { if (!S.def.furP[k]) S.def.furP[k] = clone(DW[k].p); return S.def.furP[k]; }
-function furP(a) { return DW[a.key] ? Object.assign({}, DW[a.key].p, a.p || {}) : null; }
-function furExt(k, v, p) {
-  if (DW[k]) { const D = DW[k]; if (v === 'f') { const W = D.fw(p), H = D.fh(p); return [-W / 2, -H, W / 2, 0]; } return D.pext(p); }
-  if (v !== 'p' && FE[k] && FE[k][v]) { const e = FE[k][v]; return [-e.w / 2, -e.h, e.w / 2, 0]; }
-  const F = FUR[k]; return [-F.w / 2, -F.d / 2, F.w / 2, F.d / 2];
-}
-function furDrawLocal(c, k, v, p) {
-  if (DW[k]) { (v === 'f' ? DW[k].front : DW[k].plan)(c, p); return; }
-  if (v !== 'p' && FE[k] && FE[k][v]) FE[k][v].draw(c); else FUR[k].draw(c);
-}
-function furLocal(a, x, y) { // page units -> local metres (mirror applied)
-  const k = ptsPerM(a.page); let dx = (x - a.x) / k, dy = (y - a.y) / k; const t = -a.rot * Math.PI / 2;
-  let lx = dx * Math.cos(t) - dy * Math.sin(t), ly = dx * Math.sin(t) + dy * Math.cos(t);
-  if (a.mir) lx = -lx; return [lx, ly];
-}
-function drawFur(c, key, color, lw, alpha = 1, view = 'p', p = null) {
-  const F = FUR[key]; if (!F) return;
-  c.save(); c.strokeStyle = color; c.fillStyle = '#ffffff'; c.globalAlpha = alpha; c.lineJoin = 'round'; c.lineCap = 'round';
-  c._lw = lw; c.lineWidth = lw; furDrawLocal(c, key, view, p || (DW[key] ? defP(key) : null)); c.restore();
-}
-function buildFurGrid() {
-  const g = $('furGrid'); g.innerHTML = ''; let cat = ''; const v = S.def.furView;
-  $('furView').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  for (const k of FUR_KEYS) {
-    const F = FUR[k];
-    if (!hasView(k, v)) continue;
-    if (F.g !== cat) { cat = F.g; const h = document.createElement('div'); h.className = 'cat'; h.style.gridColumn = '1/-1'; h.textContent = cat; g.appendChild(h); }
-    const b = document.createElement('div'); b.className = 'fu' + (S.def.fur === k ? ' on' : ''); b.draggable = true; b.dataset.k = k;
-    const p = DW[k] ? defP(k) : null, e = furExt(k, v, p), ew = e[2] - e[0], eh = e[3] - e[1];
-    b.title = `${F.n} (${ew.toFixed(2)} x ${eh.toFixed(2)} ม.)`;
-    const cv = document.createElement('canvas'); cv.width = 108; cv.height = 92; const c = cv.getContext('2d');
-    const sc = Math.min(96 / ew, 80 / eh); c.translate(54 - (e[0] + e[2]) / 2 * sc, 46 - (e[1] + e[3]) / 2 * sc); c.scale(sc, sc); drawFur(c, k, '#2b2b28', 1.3 / sc, 1, v, p);
-    b.appendChild(cv); const sp = document.createElement('span'); sp.textContent = F.n; b.appendChild(sp);
-    b.onclick = () => { S.def.fur = k; buildFurGrid(); if (S.tool !== 'fur') setTool('fur'); else syncPanel(); };
-    b.ondragstart = e => { e.dataTransfer.setData('text/x-fur', k); e.dataTransfer.effectAllowed = 'copy'; S.def.fur = k; };
-    g.appendChild(b);
-  }
-}
 
-// ================================================================ construction-drawing symbol blocks
-// paper symbols are drawn in mm (scaled by % size); real ones in metres (scaled by page scale)
-function mtw(t, h, bold) { return measure(String(t), h * 10, bold) / 10; }
-function BT(c, t, x, y, h, align = 'center', bold = false) {
-  c.save(); c.translate(x, y);
-  let al = align; const sw = v => v === 'left' ? 'right' : v === 'right' ? 'left' : v;
-  if (c._mir) { c.scale(-1, 1); al = sw(al); }
-  if (c._rot === 2 || c._rot === 3) { c.rotate(Math.PI); al = sw(al); }
-  c.scale(0.1, 0.1); c.font = `${bold ? 700 : 400} ${h * 10}px ${FONT}`; c.textAlign = al; c.textBaseline = 'middle';
-  c.fillStyle = c._ink; c.fillText(String(t), 0, 0); c.restore();
-}
-function poly(c, P, fill, stroke = true) { c.beginPath(); c.moveTo(...P[0]); for (const p of P.slice(1)) c.lineTo(...p); c.closePath(); if (fill) { c.fillStyle = fill; c.fill(); } if (stroke) c.stroke(); }
-function circ(c, x, y, r, fill = '#fff') { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); if (fill) { c.fillStyle = fill; c.fill(); } c.stroke(); }
-function bump(v) { const s = String(v); const m = s.match(/^(.*?)(\d+)$/); if (m) return m[1] + (+m[2] + 1); if (/^[A-Y]$/.test(s)) return String.fromCharCode(s.charCodeAt(0) + 1); return s; }
-function splitCircle(c, x, y, r, top, bot) {
-  circ(c, x, y, r); c.beginPath(); c.moveTo(x - r, y); c.lineTo(x + r, y); c.stroke();
-  const ft = Math.min(r * 0.62, (r * 1.55) / Math.max(1, mtw(top, 1, true))), fb = Math.min(r * 0.42, (r * 1.6) / Math.max(1, mtw(bot, 1)));
-  BT(c, top, x, y - r * 0.46, ft, 'center', true); BT(c, bot, x, y + r * 0.47, fb);
-}
-// Thai section/elevation head: split circle + big solid triangle toward the viewing direction (-y); stub = cut line entering the circle
-function headTH(c, at, stub) {
-  const r = 6; poly(c, [[-r, 0], [0, -r * 2.2], [r, 0]], c._ink, false);
-  if (stub) { c.save(); c.lineWidth = Math.max(c.lineWidth * 2.4, 0.9); c.beginPath(); c.moveTo(r - 0.5, 0); c.lineTo(16, 0); c.stroke(); c.restore(); }
-  splitCircle(c, 0, 0, r, at.num, at.sheet);
-}
 const BLK = {
   sec: {n: 'หัวรูปตัด', at: [['num', 'ชื่อรูปตัด', 'A'], ['sheet', 'แผ่นที่', 'A-12']], inc: 'num',
     ext: () => [-6.6, -13.2, 16, 6.6],
@@ -865,92 +640,8 @@ const BLK = {
     draw: (c, at) => { circ(c, 0, 0, 0.075); c.beginPath(); for (const v of [-0.035, 0, 0.035]) { c.moveTo(v, -0.065); c.lineTo(v, 0.065); } c.stroke(); c.save(); c.scale(0.01, 0.01); c._ink2 = c._ink; c.restore(); BT(c, at.label, 0.11, 0, 0.1, 'left', true); }},
 };
 const BLK_KEYS = Object.keys(BLK);
-function blkUnit(a) { return BLK[a.key] && BLK[a.key].real ? ptsPerM(a.page) : PT_PER_MM * (a.sc || 100) / 100; }
-function blkCorners(a) {
-  const B = BLK[a.key], e = B.ext(a.at, a), k = blkUnit(a), t = a.rot * Math.PI / 2, m = a.mir ? -1 : 1;
-  return [[e[0], e[1]], [e[2], e[1]], [e[2], e[3]], [e[0], e[3]]].map(([x, y]) => { x *= m * k; y *= k; return [a.x + x * Math.cos(t) - y * Math.sin(t), a.y + x * Math.sin(t) + y * Math.cos(t)]; });
-}
-function blkLocal(a, x, y) {
-  const k = blkUnit(a); let dx = (x - a.x) / k, dy = (y - a.y) / k; const t = -a.rot * Math.PI / 2;
-  let lx = dx * Math.cos(t) - dy * Math.sin(t), ly = dx * Math.sin(t) + dy * Math.cos(t); if (a.mir) lx = -lx; return [lx, ly];
-}
-function drawBlk(c, a, alpha = 1) {
-  const B = BLK[a.key]; if (!B) return; const k = blkUnit(a);
-  c.save(); c.translate(a.x, a.y); c.rotate(a.rot * Math.PI / 2); if (a.mir) c.scale(-1, 1); c.scale(k, k);
-  c.globalAlpha = alpha; c.strokeStyle = a.color; c._ink = a.color; c._mir = !!a.mir; c._rot = a.rot % 4;
-  c.lineWidth = Math.max(0.3, a.width * 0.45) / k; c.lineJoin = 'round'; c.lineCap = 'round';
-  B.draw(c, a.at || {}, a); c.restore();
-}
-function blkDefaults(key) {
-  if (!S.def.blkAt[key]) S.def.blkAt[key] = Object.fromEntries(BLK[key].at.map(([k, , v]) => [k, v]));
-  return S.def.blkAt[key];
-}
-function buildBlkGrid() {
-  const g = $('blkGrid'); g.innerHTML = '';
-  for (const k of BLK_KEYS) {
-    const B = BLK[k], b = document.createElement('div'); b.className = 'fu' + (S.def.blk === k ? ' on' : ''); b.draggable = true; b.dataset.k = k; b.title = B.n;
-    const cv = document.createElement('canvas'); cv.width = 108; cv.height = 92; const c = cv.getContext('2d');
-    const a = {key: k, page: S.page || 1, x: 0, y: 0, rot: 0, mir: false, sc: 100, at: blkDefaults(k), color: '#2b2b28', width: 1.5};
-    const e = B.ext(a.at, a), u = blkUnit(a), sc = Math.min(96 / ((e[2] - e[0]) * u), 80 / ((e[3] - e[1]) * u));
-    c.translate(54 - (e[0] + e[2]) / 2 * u * sc, 46 - (e[1] + e[3]) / 2 * u * sc); c.scale(sc, sc); drawBlk(c, a);
-    b.appendChild(cv); const sp = document.createElement('span'); sp.textContent = B.n; b.appendChild(sp);
-    b.onclick = () => { S.def.blk = k; buildBlkGrid(); if (S.tool !== 'blk') setTool('blk'); else syncPanel(); };
-    b.ondragstart = e2 => { e2.dataTransfer.setData('text/x-blk', k); e2.dataTransfer.effectAllowed = 'copy'; S.def.blk = k; };
-    g.appendChild(b);
-  }
-}
-function buildBlkAttrs() {
-  const a = curSel(), isSel = a && a.type === 'blk', key = isSel ? a.key : S.def.blk, B = BLK[key], box = $('blkAttrs');
-  box.innerHTML = `<div class="muted" style="margin:2px 0 4px">${B.n}${B.real ? ' · ขนาดจริงตามมาตราส่วน' : ''}</div>`;
-  const vals = isSel ? a.at : blkDefaults(key);
-  for (const [k, lab] of B.at) {
-    const r = document.createElement('div'); r.className = 'row';
-    r.innerHTML = `<label>${esc(lab)}</label>`; const inp = document.createElement('input'); inp.type = 'text'; inp.value = vals[k] ?? '';
-    inp.onfocus = () => { if (isSel) pushUndo(); };
-    inp.oninput = () => { vals[k] = inp.value; if (isSel) { save(); renderList(); } redraw(); };
-    r.appendChild(inp); box.appendChild(r);
-  }
-  $('pBsc').value = isSel ? (a.sc || 100) : S.def.bsc; $('pBsc').disabled = !!B.real; $('pBInc').checked = S.def.bInc;
-}
-function placeBlk(x, y, key) {
-  key = key || S.def.blk; [x, y] = snapPt(x, y);
-  const at = clone(blkDefaults(key));
-  commit(newAnn('blk', {key, x, y, rot: S.def.bRot, mir: S.def.bMir, sc: S.def.bsc, at}));
-  const B = BLK[key];
-  if (B.inc && S.def.bInc) { const d = blkDefaults(key); d[B.inc] = bump(d[B.inc]); }
-  buildBlkAttrs(); redraw();
-}
 
-// ================================================================ modal
-function ask(title, value = '', multiline = true) {
-  return new Promise(res => {
-    const m = $('modal'), ta = $('mText');
-    $('mTitle').textContent = title; ta.value = value; m.classList.add('show');
-    ta.rows = multiline ? 3 : 1; setTimeout(() => { ta.focus(); ta.select(); }, 30);
-    const done = v => { m.classList.remove('show'); ta.onkeydown = null; $('mOk').onclick = null; $('mCancel').onclick = null; res(v); };
-    $('mOk').onclick = () => done(ta.value);
-    $('mCancel').onclick = () => done(null);
-    ta.onkeydown = e => {
-      if (e.key === 'Escape') { e.preventDefault(); done(null); }
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(ta.value); }   // Enter = OK, Shift+Enter = new line
-    };
-  });
-}
 
-// ================================================================ toolbar + panel
-function buildTools() {
-  const t = $('tools'); t.innerHTML = '';
-  for (const [id, lb, k, svg] of TOOLS) {
-    const b = document.createElement('button'); b.className = 'tool' + (S.tool === id ? ' on' : ''); b.dataset.t = id;
-    b.innerHTML = `<svg viewBox="0 0 24 24">${svg}</svg><span>${lb}</span><span class="k">${k}</span>`;
-    b.onclick = () => setTool(id); t.appendChild(b);
-  }
-  const sp = document.createElement('div'); sp.className = 'tsep'; t.appendChild(sp);
-  const im = document.createElement('button'); im.className = 'tool act'; im.title = 'แทรกรูปภาพ (หรือวาง Ctrl+V / ลากไฟล์มาวาง)';
-  im.innerHTML = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path d="M4 18l6-6 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>แทรกรูป</span><span class="k"></span>';
-  im.onclick = () => $('bImg').click(); t.appendChild(im);
-  if ($('sbDim')) { $('sbDim').classList.toggle('on', S.tool === 'dim'); $('sbCal').classList.toggle('on', S.tool === 'calib'); }
-}
 const HINTS = {
   arc: 'เส้นโค้ง: คลิกจุดเริ่ม → คลิกจุดปลาย → ขยับเมาส์ปรับความโค้ง แล้วคลิกจบ (Esc ยกเลิก)',
   fur: 'เฟอร์นิเจอร์: คลิกวาง · R หมุน 90° · I มิเรอร์ · Esc เลิก',
@@ -965,22 +656,12 @@ const HINTS = {
   erase: 'ยางลบ: ลากผ่าน markup เพื่อลบ (เส้นปากกาถูกตัดเฉพาะส่วน) · โหมดทาขาว = ลบเส้นในแบบ PDF · Ctrl+Z ย้อน',
   blk: 'บล็อกแบบ: คลิกวาง · R หมุน 90° · I มิเรอร์ · แก้ข้อความได้ที่แผงขวา',
 };
-function setTool(id) {
-  S.tool = id; temp = null; S.cmd = null; S.eraser = null;
-  if (id !== 'select') setSel([]);
-  buildTools(); syncPanel(); redraw();
-  $('ov').style.cursor = id === 'hand' ? 'grab' : id === 'select' ? 'default' : 'crosshair';
-  hint(HINTS[id] || '');
-}
 const ROWS = ['rErase', 'rWipe', 'rCmd', 'rFurP', 'rWidth', 'rLt', 'rLts', 'rSize', 'rShape', 'rR', 'rSymTxt', 'rWall', 'rBox', 'rBox2', 'rBoxTxt', 'rFur', 'rBlk', 'rText', 'rNote', 'rStat', 'rDel'];
 const SHOW = {
   rectl: ['rWidth', 'rLt', 'rLts'], circle: ['rWidth', 'rLt', 'rLts'], pen: ['rWidth', 'rLt', 'rLts'], line: ['rWidth', 'rLt', 'rLts'], arc: ['rWidth', 'rLt', 'rLts'], blk: ['rWidth', 'rBlk'], arrow: ['rWidth', 'rSize'], wall: ['rWidth', 'rWall'], dim: ['rWidth', 'rSize'],
   text: ['rSize'], sym: ['rWidth', 'rShape', 'rR', 'rSymTxt'], rect: ['rWidth', 'rBox', 'rBox2', 'rBoxTxt'], cloud: ['rWidth'],
   fur: ['rWidth', 'rFur'], select: [], hand: [], calib: [], erase: ['rErase', 'rWipe'], wipe: [],
 };
-function curSel() { return S.anns.find(a => a.id === S.sel) || null; }
-function setSel(ids) { S.sels = ids.filter(id => S.anns.some(a => a.id === id)); S.sel = S.sels.length === 1 ? S.sels[0] : null; }
-function selAnns() { return S.anns.filter(a => S.sels.includes(a.id)); }
 function syncPanel() {
   const a = curSel(), d = S.def;
   const kind = a ? a.type : S.tool;
@@ -1025,61 +706,6 @@ function syncPanel() {
   $('pText').value = a ? (a.text || '') : '';
   $('pNote').value = a ? (a.note || '') : '';
   $('pStat').value = a ? (a.status || 'open') : 'open';
-}
-function buildSwatches() {
-  const w = $('swatches'); w.innerHTML = '';
-  for (const c of COLORS) {
-    const b = document.createElement('button'); b.className = 'sw'; b.style.background = c; b.dataset.c = c;
-    b.onclick = () => setProp('color', c); w.appendChild(b);
-  }
-}
-function setProp(k, v, commitNow = true) {
-  const a = curSel();
-  if (S.sels.length > 1) {
-    if (commitNow) pushUndo();
-    for (const b of selAnns()) { if (k === 'color' || k === 'width' || k === 'status') b[k] = v; else if (k in b) b[k] = v; }
-    save(); renderList(); syncPanel(); redraw(); return;
-  }
-  if (a) {
-    if (commitNow) pushUndo();
-    if (k === 'wallT') { a.tm = v; a.t = v * ptsPerM(a.page); }
-    else a[k] = v;
-    save(); renderList();
-  } else if (k in S.def) S.def[k] = v;
-  syncPanel(); redraw();
-}
-function syncDw(key, a) {
-  const D = DW[key], p = a ? furP(a) : defP(key);
-  const fill = (sel, arr, v) => { sel.innerHTML = '<option value="">เลือก…</option>' + arr.map(x => `<option ${Math.abs(x - v) < 1e-6 ? 'selected' : ''}>${x.toFixed(2)}</option>`).join(''); };
-  fill($('pDwWs'), D.pre, p.w); fill($('pDwHs'), D.hs, p.h);
-  $('pDwW').value = p.w.toFixed(2); $('pDwH').value = p.h.toFixed(2); $('pDwT').value = p.t.toFixed(2);
-}
-function setDw(k, v) {
-  if (!(v > 0)) return;
-  const a = curSel();
-  if (a && a.type === 'fur' && DW[a.key]) { pushUndo(); a.p = Object.assign(furP(a), {[k]: v}); save(); renderList(); }
-  else if (DW[S.def.fur]) { defP(S.def.fur)[k] = v; buildFurGrid(); }
-  syncPanel(); redraw();
-}
-function setFurView(v) {
-  const a = curSel();
-  if (a && a.type === 'fur') { if (hasView(a.key, v)) { pushUndo(); a.view = v; save(); renderList(); } else toast('ชิ้นนี้ไม่มี' + VIEW_TH[v]); }
-  else { S.def.furView = v; if (!hasView(S.def.fur, v)) S.def.fur = FUR_KEYS.find(k => hasView(k, v)); }
-  buildFurGrid(); syncPanel(); redraw();
-}
-function rotateFur(dir = 1) {
-  const a = curSel();
-  if (a && (a.type === 'fur' || a.type === 'blk')) { pushUndo(); a.rot = (a.rot + dir + 4) % 4; save(); }
-  else if (S.tool === 'blk') S.def.bRot = (S.def.bRot + dir + 4) % 4;
-  else S.def.furRot = (S.def.furRot + dir + 4) % 4;
-  syncPanel(); redraw();
-}
-function mirrorFur() {
-  const a = curSel();
-  if (a && (a.type === 'fur' || a.type === 'blk')) { pushUndo(); a.mir = !a.mir; save(); }
-  else if (S.tool === 'blk') S.def.bMir = !S.def.bMir;
-  else S.def.furMir = !S.def.furMir;
-  syncPanel(); redraw();
 }
 function bindPanel() {
   $('pWidth').oninput = e => { $('pWidthV').textContent = e.target.value; setProp('width', +e.target.value, false); };
@@ -1146,34 +772,7 @@ function bindPanel() {
     save(); renderList(); syncPanel(); redraw(); toast('เรียงเลขลำดับใหม่แล้ว');
   };
 }
-function scaleInfo() {
-  const sc = S.scales[S.page];
-  if (sc && sc.cal) { $('pScale').value = 'cal'; $('scaleInfo').textContent = `เทียบจากระยะจริงแล้ว: 1 ม. = ${sc.cal.toFixed(2)} pt (≈ 1:${Math.round(1000 * PT_PER_MM / sc.cal)})`; }
-  else { $('pScale').value = String((sc && sc.den) || 100); $('scaleInfo').textContent = 'อิงขนาดกระดาษจริงของ PDF หรือใช้ "เทียบระยะ" (K) ลากบนเส้นที่รู้ระยะ'; }
-}
-function refreshWalls(page) { for (const a of S.anns) if (a.page === page && a.type === 'wall') a.t = a.tm * ptsPerM(page); }
 
-// ================================================================ list
-function renderList() {
-  const f = $('fFilter').value;
-  let items = S.anns.slice().sort((a, b) => a.page - b.page || a.no - b.no);
-  if (f === 'page') items = items.filter(a => a.page === S.page);
-  if (f === 'open') items = items.filter(a => a.status !== 'done');
-  $('cnt').textContent = S.anns.length ? `(${S.anns.length})` : '';
-  const L = $('list'); L.innerHTML = '';
-  if (!items.length) { L.innerHTML = '<div class="muted" style="padding:10px">ยังไม่มีรายการ เลือกเครื่องมือทางซ้ายแล้ววาดบนแบบ</div>'; return; }
-  for (const a of items) {
-    const d = document.createElement('div'); d.className = 'it' + (S.sels.includes(a.id) ? ' on' : '') + (a.status === 'done' ? ' done' : '');
-    const desc = describe(a);
-    d.innerHTML = `<div class="no" style="background:${a.color}">${a.no}</div><div class="t"><b>${TYPE_TH[a.type]}</b>${desc ? ' · ' + esc(desc) : ''}${a.note ? `<div class="m">${esc(a.note)}</div>` : ''}<div class="m">หน้า ${a.page} · ${STAT_TH[a.status || 'open']}</div></div>`;
-    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = a.status === 'done'; cb.title = 'แก้แล้ว';
-    cb.onclick = e => { e.stopPropagation(); pushUndo(); a.status = cb.checked ? 'done' : 'open'; save(); renderList(); syncPanel(); };
-    d.appendChild(cb);
-    d.onclick = async () => { if (a.page !== S.page) await goPage(a.page); S.tool = 'select'; buildTools(); setSel([a.id]); syncPanel(); renderList(); redraw(); scrollToAnn(a); };
-    L.appendChild(d);
-  }
-}
-function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
 function describe(a) {
   if (a.type === 'wall') return `หนา ${a.tm.toFixed(2)} ม. ยาว ${(len(a) / ptsPerM(a.page)).toFixed(2)} ม.`;
   if (a.type === 'dim') return `${(len(a) / ptsPerM(a.page)).toFixed(2)} ม.` + (a.text ? ' ' + a.text : '');
@@ -1189,41 +788,7 @@ function describe(a) {
   if (a.type === 'img') { const k = ptsPerM(a.page); return `${(a.w / k).toFixed(2)}x${(a.h / k).toFixed(2)} ม. (ตามมาตราส่วน)`; }
   return (a.text || '').replace(/\n/g, ' ');
 }
-function scrollToAnn(a) {
-  const b = bbox(a), st = $('stage'), r = $('pagewrap').getBoundingClientRect(), sr = st.getBoundingClientRect();
-  const cx = r.left + (b[0] + b[2]) / 2 * S.zoom, cy = r.top + (b[1] + b[3]) / 2 * S.zoom;
-  st.scrollBy({left: cx - (sr.left + sr.width / 2), top: cy - (sr.top + sr.height / 2), behavior: 'smooth'});
-}
 
-// ================================================================ geometry
-function arcApex(a) {
-  const L = len(a) || 1, ux = (a.x2 - a.x1) / L, uy = (a.y2 - a.y1) / L;
-  return [(a.x1 + a.x2) / 2 - uy * a.s, (a.y1 + a.y2) / 2 + ux * a.s];
-}
-function arcGeom(a) {
-  const L = len(a); if (L < 1e-6 || Math.abs(a.s) < 1e-3) return null;
-  const ux = (a.x2 - a.x1) / L, uy = (a.y2 - a.y1) / L, nx = -uy, ny = ux, s = a.s;
-  const R = (L * L / 4 + s * s) / (2 * Math.abs(s));
-  const mx = (a.x1 + a.x2) / 2, my = (a.y1 + a.y2) / 2, sg = Math.sign(s);
-  const cx = mx + nx * sg * (Math.abs(s) - R), cy = my + ny * sg * (Math.abs(s) - R);
-  const a1 = Math.atan2(a.y1 - cy, a.x1 - cx), a2 = Math.atan2(a.y2 - cy, a.x2 - cx);
-  const [ax, ay] = arcApex(a), am = Math.atan2(ay - cy, ax - cx);
-  const norm = t => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  const ccw = norm(am - a1) > norm(a2 - a1); // apex not on clockwise(+angle) sweep -> go anticlockwise
-  return {cx, cy, R, a1, a2, ccw};
-}
-function arcSamples(a, n = 40) {
-  const g = arcGeom(a); if (!g) return [[a.x1, a.y1], [a.x2, a.y2]];
-  const norm = t => ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  let sweep = norm(g.a2 - g.a1); if (g.ccw) sweep = sweep - 2 * Math.PI;
-  const out = []; for (let i = 0; i <= n; i++) { const t = g.a1 + sweep * i / n; out.push([g.cx + g.R * Math.cos(t), g.cy + g.R * Math.sin(t)]); }
-  return out;
-}
-function furCorners(a) {
-  const e = furExt(a.key, a.view || 'p', furP(a)), k = ptsPerM(a.page), t = a.rot * Math.PI / 2, m = a.mir ? -1 : 1;
-  return [[e[0], e[1]], [e[2], e[1]], [e[2], e[3]], [e[0], e[3]]].map(([x, y]) => { x *= m * k; y *= k; return [a.x + x * Math.cos(t) - y * Math.sin(t), a.y + x * Math.sin(t) + y * Math.cos(t)]; });
-}
-function bboxPts(P) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of P) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } return [x0, y0, x1, y1]; }
 function bbox(a) {
   switch (a.type) {
     case 'pen': return bboxPts(a.pts);
@@ -1244,29 +809,6 @@ function bbox(a) {
   }
   return [0, 0, 0, 0];
 }
-function arrowTextBox(a) {
-  const ls = textLines(a.text), h = a.size * 1.3, w = Math.max(...ls.map(l => measure(l, a.size))) + a.size * 0.4;
-  const right = a.x2 >= a.x1;
-  const x0 = right ? a.x2 : a.x2 - w;
-  return [x0, a.y2 - ls.length * h, x0 + w, a.y2 + 2];
-}
-function hitPoly(P, x, y, tol) { for (let i = 1; i < P.length; i++) if (distSeg(x, y, ...P[i - 1], ...P[i]) < tol) return true; return false; }
-function hit(a, x, y, tol) {
-  switch (a.type) {
-    case 'pen': return hitPoly(a.pts, x, y, tol + a.width);
-    case 'circle': return Math.abs(Math.hypot(x - a.x, y - a.y) - a.r) < tol + a.width;
-    case 'rectl': { const b = bbox(a); return hitPoly([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]], x, y, tol + a.width); }
-    case 'wipe': return a.pts.length === 1 ? Math.hypot(x - a.pts[0][0], y - a.pts[0][1]) < tol + a.w / 2 : hitPoly(a.pts, x, y, tol + a.w / 2);
-    case 'arc': return hitPoly(arcSamples(a), x, y, tol + a.width);
-    case 'line': case 'dim': return distSeg(x, y, a.x1, a.y1, a.x2, a.y2) < tol + a.width;
-    case 'wall': return distSeg(x, y, a.x1, a.y1, a.x2, a.y2) < tol + a.t / 2;
-    case 'arrow': { if (distSeg(x, y, a.x1, a.y1, a.x2, a.y2) < tol + a.width) return true; if (a.text) { const b = arrowTextBox(a); return x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol && y <= b[3] + tol; } return false; }
-    case 'sym': if (a.shape === 'ellipse') return ((x - a.x) / (a.r * 1.45 + tol)) ** 2 + ((y - a.y) / (a.r * 0.85 + tol)) ** 2 <= 1; return Math.hypot(x - a.x, y - a.y) < a.r + tol;
-    case 'blk': { const B = BLK[a.key]; if (!B) return false; const e = B.ext(a.at, a), [lx, ly] = blkLocal(a, x, y), t = tol / blkUnit(a); return lx >= e[0] - t && lx <= e[2] + t && ly >= e[1] - t && ly <= e[3] + t; }
-    case 'fur': { const e = furExt(a.key, a.view || 'p', furP(a)), [lx, ly] = furLocal(a, x, y), t = tol / ptsPerM(a.page); return lx >= e[0] - t && lx <= e[2] + t && ly >= e[1] - t && ly <= e[3] + t; }
-    default: { const b = bbox(a); return x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol && y <= b[3] + tol; }
-  }
-}
 function handles(a) {
   switch (a.type) {
     case 'line': case 'arrow': case 'dim': case 'wall': return [['p1', a.x1, a.y1], ['p2', a.x2, a.y2]];
@@ -1277,18 +819,6 @@ function handles(a) {
     case 'text': return [['ts', bbox(a)[2], bbox(a)[3]]];
   }
   return [];
-}
-function move(a, dx, dy) {
-  if (a.pts) a.pts = a.pts.map(([x, y]) => [x + dx, y + dy]);
-  else if ('x1' in a) { a.x1 += dx; a.y1 += dy; a.x2 += dx; a.y2 += dy; }
-  else { a.x += dx; a.y += dy; }
-}
-function sagitta(a, x, y) { const L = len(a) || 1; return ((x - a.x1) * -(a.y2 - a.y1) + (y - a.y1) * (a.x2 - a.x1)) / L; }
-function snapSag(a, s) {
-  const L = len(a);
-  if (Math.abs(Math.abs(s) - L / 2) < 6 / S.zoom) return Math.sign(s) * L / 2; // half circle
-  if (S.snap) { const g = gridPt(); if (g > 0.05) s = Math.round(s / g) * g; }
-  return s;
 }
 function dragHandle(a, k, x, y, shift) {
   if (k === 'p1' || k === 'p2') {
@@ -1452,58 +982,9 @@ function drawAnn(c, a, opts = {}) {
   c.restore();
   if (opts.badge && a.type !== 'wipe') drawBadge(c, a);
 }
-function drawBadge(c, a) {
-  const b = bbox(a), r = 6.5;
-  const x = b[0] - r * 0.6, y = b[1] - r * 0.6;
-  c.save(); c.fillStyle = a.color; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
-  c.fillStyle = '#fff'; c.font = `700 ${a.no > 99 ? 6 : 7.5}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.fillText(String(a.no), x, y + 0.3); c.restore();
-}
 
 // ================================================================ view: zoom / pan (AutoCAD-like)
 let renderTask = null, temp = null;
-function applySize() {
-  const info = S.pages[S.page], st = $('stage'), z = S.zoom;
-  const W = info.w * z, H = info.h * z;
-  $('area').style.padding = `${Math.round(st.clientHeight * 0.75)}px ${Math.round(st.clientWidth * 0.75)}px`;
-  const pw = $('pagewrap'); pw.style.width = W + 'px'; pw.style.height = H + 'px';
-  if (S.bgR) { const f = z / S.bgZ, bg = $('bg'), R = S.bgR; bg.style.left = R[0] * f + 'px'; bg.style.top = R[1] * f + 'px'; bg.style.width = (R[2] - R[0]) * f + 'px'; bg.style.height = (R[3] - R[1]) * f + 'px'; }
-  $('zLbl').textContent = Math.round(z * 100) + '%';
-}
-// visible part of the page (CSS px, page-relative) plus a margin; canvases only cover this
-function region(padF = 0.35) {
-  const sr = $('stage').getBoundingClientRect(), r = $('pagewrap').getBoundingClientRect();
-  const px = sr.width * padF, py = sr.height * padF;
-  const x0 = Math.max(0, sr.left - r.left - px), y0 = Math.max(0, sr.top - r.top - py);
-  const x1 = Math.min(r.width, sr.right - r.left + px), y1 = Math.min(r.height, sr.bottom - r.top + py);
-  if (x1 - x0 < 1 || y1 - y0 < 1) return null;
-  return [Math.floor(x0), Math.floor(y0), Math.ceil(x1), Math.ceil(y1)];
-}
-function bgCovers() {
-  if (!S.bgR || S.bgZ !== S.zoom || S.bgP !== S.page) return false;
-  const v = region(0); if (!v) return true; const R = S.bgR;
-  return v[0] >= R[0] && v[1] >= R[1] && v[2] <= R[2] && v[3] <= R[3];
-}
-function zoomAt(z, clientX, clientY) {
-  if (!S.pdf) return;
-  const st = $('stage'), old = S.zoom; z = Math.max(0.1, Math.min(12, z));
-  if (clientX == null) { const sr = st.getBoundingClientRect(); clientX = sr.left + sr.width / 2; clientY = sr.top + sr.height / 2; }
-  const r = $('pagewrap').getBoundingClientRect(), ux = (clientX - r.left) / old, uy = (clientY - r.top) / old;
-  S.zoom = z; applySize();
-  const r2 = $('pagewrap').getBoundingClientRect();
-  st.scrollLeft += (r2.left + ux * z) - clientX; st.scrollTop += (r2.top + uy * z) - clientY;
-  redraw();
-  clearTimeout(zoomAt._t); zoomAt._t = setTimeout(renderPage, 140);
-}
-function centerPage() {
-  const st = $('stage'), r = $('pagewrap').getBoundingClientRect(), sr = st.getBoundingClientRect();
-  st.scrollLeft += r.left + r.width / 2 - (sr.left + sr.width / 2); st.scrollTop += r.top + r.height / 2 - (sr.top + sr.height / 2);
-}
-function zoomExtents() {
-  if (!S.pdf) return; const st = $('stage'), info = S.pages[S.page];
-  S.zoom = Math.max(0.1, Math.min((st.clientWidth - 40) / info.w, (st.clientHeight - 40) / info.h));
-  applySize(); centerPage(); renderPage();
-}
 
 // ================================================================ PDF view
 async function openPdf(file, auto) {
@@ -1534,24 +1015,6 @@ async function goPage(n) {
   if (changed) { S.bgR = null; const bg = $('bg'); bg.width = 1; bg.height = 1; applySize(); $('osnInfo').textContent = ''; if (S.snap) buildOsnap(n); }
   await renderPage(); if ($('fFilter').value === 'page') renderList();
   if (changed) IDB.set('lastView', {key: key(), page: n});
-}
-async function renderPage() {
-  const page = S.page, zoom = S.zoom;
-  const pg = await S.pdf.getPage(page);
-  applySize();
-  const R = region(); if (!R) { redraw(); return; }
-  const w = R[2] - R[0], h = R[3] - R[1];
-  let dpr = window.devicePixelRatio || 1; if (w * h * dpr * dpr > 30e6) dpr = Math.sqrt(30e6 / (w * h));
-  const vp = pg.getViewport({scale: zoom * dpr, offsetX: -R[0] * dpr, offsetY: -R[1] * dpr});
-  const tmp = document.createElement('canvas'); tmp.width = Math.max(1, Math.round(w * dpr)); tmp.height = Math.max(1, Math.round(h * dpr));
-  if (renderTask) { try { renderTask.cancel(); } catch (e) {} }
-  renderTask = pg.render({canvasContext: tmp.getContext('2d'), viewport: vp});
-  try { await renderTask.promise; } catch (e) { if (e && e.name === 'RenderingCancelledException') return; throw e; }
-  if (page !== S.page || zoom !== S.zoom) return;
-  const bg = $('bg'); bg.width = tmp.width; bg.height = tmp.height; bg.getContext('2d').drawImage(tmp, 0, 0);
-  S.bgR = R; S.bgZ = zoom; S.bgP = page;
-  bg.style.left = R[0] + 'px'; bg.style.top = R[1] + 'px'; bg.style.width = w + 'px'; bg.style.height = h + 'px';
-  redraw();
 }
 function redraw() {
   const ov = $('ov'); if (!S.pdf) return;
@@ -1620,43 +1083,13 @@ function redraw() {
     c.restore();
   }
 }
-function tagText(c, t, x, y, k) { c.save(); c.setLineDash([]); c.font = `600 ${10 * k}px ${FONT}`; const w = measure(t, 10, true) * k; c.fillStyle = 'rgba(255,255,255,.92)'; c.fillRect(x - 3 * k, y - 8 * k, w + 6 * k, 15 * k); c.fillStyle = '#1f6feb'; c.textBaseline = 'middle'; c.fillText(t, x, y - 0.5 * k); c.restore(); }
 const SNAP_TH = {end: 'ปลาย/มุม', mid: 'กึ่งกลาง', int: 'จุดตัด', near: 'บนเส้น'};
-function drawSnapMark(c, hv) {
-  const k = 1 / S.zoom, [hx, hy, kd] = hv; c.save(); c.lineWidth = 1.4 * k; c.strokeStyle = kd === 'grid' ? '#1f6feb' : '#0a8f3c'; c.beginPath();
-  if (kd === 'end') c.rect(hx - 5 * k, hy - 5 * k, 10 * k, 10 * k);
-  else if (kd === 'mid') { c.moveTo(hx, hy - 6 * k); c.lineTo(hx + 5.5 * k, hy + 4 * k); c.lineTo(hx - 5.5 * k, hy + 4 * k); c.closePath(); }
-  else if (kd === 'int') { c.moveTo(hx - 5 * k, hy - 5 * k); c.lineTo(hx + 5 * k, hy + 5 * k); c.moveTo(hx + 5 * k, hy - 5 * k); c.lineTo(hx - 5 * k, hy + 5 * k); }
-  else if (kd === 'near') { c.moveTo(hx - 5 * k, hy - 5 * k); c.lineTo(hx + 5 * k, hy - 5 * k); c.lineTo(hx - 5 * k, hy + 5 * k); c.lineTo(hx + 5 * k, hy + 5 * k); c.closePath(); }
-  else { c.moveTo(hx - 6 * k, hy); c.lineTo(hx + 6 * k, hy); c.moveTo(hx, hy - 6 * k); c.lineTo(hx, hy + 6 * k); }
-  c.stroke();
-  if (SNAP_TH[kd]) { c.font = `600 ${10 * k}px ${FONT}`; const t = SNAP_TH[kd], w = measure(t, 10) * k; c.fillStyle = 'rgba(255,255,240,.95)'; c.fillRect(hx + 9 * k, hy + 7 * k, w + 6 * k, 14 * k); c.strokeStyle = '#999'; c.lineWidth = 0.6 * k; c.strokeRect(hx + 9 * k, hy + 7 * k, w + 6 * k, 14 * k); c.fillStyle = '#333'; c.textBaseline = 'middle'; c.fillText(t, hx + 12 * k, hy + 14.5 * k); }
-  c.restore();
-}
-function drawGrid(c, info, R) {
-  const g = gridPt(); if (g <= 0.05) return;
-  const seq = [1, 2, 5]; let i = 0, step = g;
-  while (step * S.zoom < 10) { i++; step = g * seq[i % 3] * Math.pow(10, Math.floor(i / 3)); }
-  const k = 1 / S.zoom, ux0 = R[0] / S.zoom, uy0 = R[1] / S.zoom, ux1 = Math.min(info.w, R[2] / S.zoom), uy1 = Math.min(info.h, R[3] / S.zoom);
-  c.save(); c.fillStyle = 'rgba(31,111,235,0.4)';
-  for (let x = Math.ceil(ux0 / step) * step; x <= ux1; x += step) for (let y = Math.ceil(uy0 / step) * step; y <= uy1; y += step) c.fillRect(x - 0.8 * k, y - 0.8 * k, 1.6 * k, 1.6 * k);
-  c.restore();
-}
 
 // ================================================================ pointer
 let drag = null, midLast = 0;
-function toUnits(e) { const r = $('pagewrap').getBoundingClientRect(); return [(e.clientX - r.left) / S.zoom, (e.clientY - r.top) / S.zoom]; }
 function topHit(x, y) { const tol = 4 / S.zoom; const list = S.anns.filter(a => a.page === S.page); for (let i = list.length - 1; i >= 0; i--) if (hit(list[i], x, y, tol)) return list[i]; return null; }
 function newAnn(type, extra) {
   return Object.assign({id: uid(), no: 0, page: S.page, type, color: S.def.color, width: S.def.width, status: 'open', note: '', created: new Date().toISOString()}, extra);
-}
-function commit(a) { pushUndo(); delete a.stage; a.no = S.nextNo++; S.anns.push(a); save(); renderList(); }
-function placeFur(x, y, key) {
-  [x, y] = snapPt(x, y);
-  key = key || S.def.fur; let view = S.def.furView; if (!hasView(key, view)) view = 'p';
-  const o = {key, x, y, rot: S.def.furRot, mir: S.def.furMir, view}; if (DW[key]) o.p = clone(defP(key));
-  commit(newAnn('fur', o));
-  redraw();
 }
 
 // middle button pan anywhere on the stage; double middle click = zoom extents
@@ -1686,56 +1119,6 @@ $('stage').addEventListener('wheel', e => {
 }, {passive: false});
 
 const CLICK2 = ['line', 'wall', 'dim', 'arrow', 'calib', 'cloud', 'circle', 'rectl'];
-function startTemp(x, y) {
-  const d = S.def;
-  switch (S.tool) {
-    case 'line': return newAnn('line', {x1: x, y1: y, x2: x, y2: y, lt: d.lt, lts: d.lts});
-    case 'circle': return newAnn('circle', {x1: x, y1: y, x2: x, y2: y, lt: d.lt, lts: d.lts});
-    case 'arrow': return newAnn('arrow', {x1: x, y1: y, x2: x, y2: y, size: d.size, text: ''});
-    case 'dim': return newAnn('dim', {x1: x, y1: y, x2: x, y2: y, size: d.size, text: ''});
-    case 'wall': return newAnn('wall', {x1: x, y1: y, x2: x, y2: y, tm: d.wallT, t: d.wallT * ptsPerM(S.page), hatch: d.hatch});
-    case 'calib': return {calib: true, x1: x, y1: y, x2: x, y2: y};
-    case 'cloud': return {box: [x, y, x, y], sx: x, sy: y};
-    case 'rectl': return {box: [x, y, x, y], sx: x, sy: y, kind: 'rectl'};
-  }
-}
-function updTemp(x, y, shift) {
-  if (!temp) return;
-  if (temp.box) { [x, y] = snapPt(x, y); temp.box = [Math.min(temp.sx, x), Math.min(temp.sy, y), Math.max(temp.sx, x), Math.max(temp.sy, y)]; S.hover = [x, y, (S.grid ? 'grid' : '')]; return; }
-  let p;
-  if (shift) p = snap45(temp.x1, temp.y1, x, y); else p = snapPt(x, y, [temp.x1, temp.y1]);
-  temp.x2 = p[0]; temp.y2 = p[1]; S.hover = p.length > 2 ? p : null;
-}
-// finish a two-point item; chain = start the next segment at the end point (click mode, line & wall)
-async function finishTemp(chain) {
-  const t = temp; temp = null; if (!t) return;
-  if (t.box) {
-    const [x0, y0, x1, y1] = t.box;
-    if (x1 - x0 < 2 / S.zoom || y1 - y0 < 2 / S.zoom) { redraw(); return; }
-    if (t.kind === 'rectl') { commit(newAnn('rectl', {x: x0, y: y0, w: x1 - x0, h: y1 - y0, lt: S.def.lt, lts: S.def.lts})); redraw(); return; }
-    commit(newAnn('cloud', {x: x0, y: y0, w: x1 - x0, h: y1 - y0})); redraw(); return;
-  }
-  if (t.calib) {
-    const L = Math.hypot(t.x2 - t.x1, t.y2 - t.y1); if (L < 3) { redraw(); return; }
-    redraw();
-    const v = await ask('ระยะจริงของเส้นที่ลาก (เมตร)', '1.00', false);
-    const m = parseFloat(v); if (m > 0) { S.scales[S.page] = {cal: L / m}; refreshWalls(S.page); save(); scaleInfo(); renderList(); toast('ตั้งมาตราส่วนหน้านี้แล้ว'); }
-    setTool('select'); redraw(); return;
-  }
-  if (len(t) < 1.5 / S.zoom) { redraw(); return; }
-  if (t.type === 'circle') { const c0 = {x: t.x1, y: t.y1, r: len(t)}; delete t.x1; delete t.y1; delete t.x2; delete t.y2; Object.assign(t, c0); commit(t); redraw(); return; }
-  if (t.type === 'arrow') {
-    commit(t); redraw();
-    const v = await ask('ข้อความที่ปลายลูกศร (เว้นว่างได้ · Enter = ตกลง · Shift+Enter = ขึ้นบรรทัดใหม่)', '');
-    if (v) { t.text = v; save(); renderList(); redraw(); }
-    return;
-  }
-  commit(t);
-  if (chain && (t.type === 'line' || t.type === 'wall')) {
-    temp = startTemp(t.x2, t.y2); temp.waiting = true;
-  }
-  redraw();
-}
 $('ov').addEventListener('pointerdown', e => {
   if (!S.pdf) return;
   if (S.cmd) {
@@ -1875,20 +1258,6 @@ $('ov').addEventListener('drop', e => {
 
 // ================================================================ AutoCAD-like commands: MOVE (M), COPY (Shift+M), paste at an insertion point
 const CMD_TH = {move: 'ย้าย', copy: 'คัดลอก', paste: 'วาง', cbase: 'คัดลอกพร้อมจุดฐาน'};
-function cmdHint() {
-  const c = S.cmd; if (!c) { hint(HINTS[S.tool] || ''); return; }
-  const nm = CMD_TH[c.kind];
-  if (c.stage === 'sel') hint(`${nm}: เลือกวัตถุ (คลิก / ลากกรอบ) แล้วกด Enter, Space หรือคลิกขวา · Esc ยกเลิก`);
-  else if (c.stage === 'base') hint(`${nm}: คลิกจุดฐาน (F3 จับมุม/กึ่งกลาง/จุดตัด) · Esc ยกเลิก`);
-  else hint(c.kind === 'copy' ? `${nm}: คลิกจุดวาง (วางได้หลายครั้ง) · F8 ล็อกแกน · Enter / คลิกขวา / Esc จบ` : `${nm}: คลิกจุดวาง · F8 ล็อกแกน · F3 จับจุด · Esc ยกเลิก`);
-}
-function startCmd(kind) {
-  if (!S.pdf) return;
-  temp = null;
-  if (S.tool !== 'select') { const keep = S.sels.slice(); setTool('select'); setSel(keep); }
-  S.cmd = {kind, stage: S.sels.length ? 'base' : 'sel'};
-  cmdHint(); syncPanel(); renderList(); redraw();
-}
 // Esc: cancel everything (command, drawing in progress, selection) and go back to the select tool
 function cancelAll() {
   if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
@@ -1897,38 +1266,6 @@ function cancelAll() {
   if (drag && drag.handle) { const o = JSON.parse(S.undo.pop()); S.anns = o.a; S.nextNo = o.n; S.scales = o.s; }
   temp = null; drag = null; S.cmd = null; S.hover = null; S.eraser = null;
   setSel([]); setTool('select'); hint(''); renderList();
-}
-function endCmd(msg) { S.cmd = null; cmdHint(); if (msg) toast(msg); redraw(); }
-function cmdConfirmSel() { if (!S.cmd || S.cmd.stage !== 'sel') return; if (!S.sels.length) { endCmd(); return; } S.cmd.stage = 'base'; cmdHint(); redraw(); }
-function cmdPoint(x, y) { const c = S.cmd; return c.stage === 'base' ? snapPt(x, y) : snapPt(x, y, c.base, c.kind === 'paste' ? null : new Set(S.sels)); }
-function cmdMove(x, y) { const c = S.cmd; if (!c || c.stage === 'sel') return; c.hover = cmdPoint(x, y); redraw(); }
-function cmdClick(x, y) {
-  const c = S.cmd, p = cmdPoint(x, y);
-  if (c.stage === 'base') {
-    c.base = [p[0], p[1]];
-    if (c.kind === 'cbase') { setClip(selAnns(), c.base, c.cut); endCmd(); return; }
-    c.stage = 'dest'; c.hover = p; cmdHint(); redraw(); return;
-  }
-  const dx = p[0] - c.base[0], dy = p[1] - c.base[1];
-  if (c.kind === 'move') { pushUndo(); for (const g of selAnns()) move(g, dx, dy); save(); renderList(); syncPanel(); endCmd(`ย้าย ${S.sels.length} รายการ`); return; }
-  if (c.kind === 'copy') { pushUndo(); const ids = addCopies(selAnns(), dx, dy, S.page); save(); renderList(); toast(`คัดลอก ${ids.length} รายการ · คลิกวางต่อ หรือ Enter จบ`); redraw(); return; }
-  if (c.kind === 'paste') { pushUndo(); const ids = addCopies(c.items, dx, dy, S.page); setSel(ids); save(); renderList(); syncPanel(); endCmd(`วาง ${ids.length} รายการ`); }
-}
-function addCopies(src, dx, dy, page) {
-  const ids = [];
-  for (const a of src.slice().sort((p, q) => p.no - q.no)) { const b = clone(a); b.id = uid(); b.no = S.nextNo++; b.page = page; b.created = new Date().toISOString(); move(b, dx, dy); if (b.type === 'wall') b.t = b.tm * ptsPerM(page); S.anns.push(b); ids.push(b.id); }
-  return ids;
-}
-function ghostItems() {
-  const c = S.cmd; if (!c || c.stage !== 'dest' || !c.hover) return [];
-  const dx = c.hover[0] - c.base[0], dy = c.hover[1] - c.base[1];
-  return (c.kind === 'paste' ? c.items : selAnns()).map(a => { const b = clone(a); b.page = S.page; if (b.type === 'wall') b.t = b.tm * ptsPerM(S.page); move(b, dx, dy); return b; });
-}
-function defaultBase(list) { // a real vertex near the lower-left of the selection (good for snapping)
-  const B = bboxPts(list.flatMap(a => { const b = bbox(Object.assign({}, a, {page: S.page})); return [[b[0], b[1]], [b[2], b[3]]]; }));
-  let best = [B[0], B[3]], bd = 1e18;
-  for (const a of list) for (const q of keyPts(Object.assign({}, a, {page: S.page}))) { const d = (q[0] - B[0]) ** 2 + (q[1] - B[3]) ** 2; if (d < bd) { bd = d; best = q; } }
-  return [best[0], best[1]];
 }
 // ---- eraser: touch markups to delete (pen strokes are cut), or white-out the PDF's own lines
 function eraseAt(x, y, dd) {
@@ -1960,18 +1297,6 @@ function eraseAt(x, y, dd) {
   setSel(S.sels);
 }
 
-// ================================================================ undo / save
-function snapshot() { return JSON.stringify({a: S.anns, n: S.nextNo, s: S.scales}); }
-function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 80) S.undo.shift(); S.redo = []; }
-function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); const o = JSON.parse(S.undo.pop()); S.anns = o.a; S.nextNo = o.n; S.scales = o.s; afterHist(); }
-function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); const o = JSON.parse(S.redo.pop()); S.anns = o.a; S.nextNo = o.n; S.scales = o.s; afterHist(); }
-function afterHist() { setSel(S.sels); save(); renderList(); syncPanel(); scaleInfo(); redraw(); }
-function delSel() { if (!S.sels.length) return; pushUndo(); const ids = new Set(S.sels); S.anns = S.anns.filter(x => !ids.has(x.id)); setSel([]); save(); renderList(); syncPanel(); redraw(); }
-function dupSel(dx = 12, dy = 12) {
-  const src = selAnns(); if (!src.length) return; pushUndo(); const ids = [];
-  for (const a of src.sort((p, q) => p.no - q.no)) { const b = clone(a); b.id = uid(); b.no = S.nextNo++; b.created = new Date().toISOString(); move(b, dx, dy); S.anns.push(b); ids.push(b.id); }
-  setSel(ids); save(); renderList(); syncPanel(); redraw();
-}
 const key = () => 'mk1:' + S.name + ':' + S.size;
 // ---- autosave: markups every change (IndexedDB + localStorage) ; the PDF itself is kept too, so F5 / closing the tab reopens the work
 const IDB = {
@@ -1979,7 +1304,6 @@ const IDB = {
   async get(k) { const db = await this.open(); if (!db) return null; return new Promise(res => { try { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result ?? null); q.onerror = () => res(null); } catch (e) { res(null); } }); },
   async set(k, v) { const db = await this.open(); if (!db) return false; return new Promise(res => { try { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(true); t.onerror = () => res(false); } catch (e) { res(false); } }); }
 };
-function saveStamp(ok) { $('status').textContent = ok ? 'บันทึกอัตโนมัติแล้ว ' + new Date().toLocaleTimeString('th-TH', {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : 'บันทึกอัตโนมัติไม่ได้ ใช้เมนู งาน ▾ → สำรองงาน'; }
 function saveNow() {
   if (!S.pdf) return; clearTimeout(save._t); save._t = 0;
   const o = backupObj(), k = key(); let ok = false;
@@ -1988,7 +1312,6 @@ function saveNow() {
   IDB.set('lastView', {key: k, page: S.page});
   if (ok) saveStamp(true);
 }
-function save() { clearTimeout(save._t); save._t = setTimeout(saveNow, 300); }
 async function restore() {
   let a = null, b = null;
   try { const t = localStorage.getItem(key()); if (t) a = JSON.parse(t); } catch (e) {}
@@ -2031,30 +1354,10 @@ function loadBackup(o, silent) {
   if (o.reviewer) $('oBy').value = o.reviewer;
   return S.anns.length > 0;
 }
-function csvText() {
-  const rows = [['ลำดับ', 'หน้า', 'ประเภท', 'ข้อความ', 'หมายเหตุ', 'สถานะ', 'ยาว/ระยะ (ม.)', 'ตำแหน่ง X (มม. จากซ้าย)', 'ตำแหน่ง Y (มม. จากบน)', 'สี', 'วันที่']];
-  for (const it of backupObj().items) rows.push([it.no, it.page, it.type_th, it.type === 'sym' ? `${SHAPE_TH[it.shape]} ${it.text || ''}` : it.type === 'fur' ? describe(it) : (it.text || ''), it.note || '', it.status_th, it.length_m ?? '', it.bbox_mm_from_top_left[0], it.bbox_mm_from_top_left[1], it.color, (it.created || '').slice(0, 10)]);
-  return '﻿' + rows.map(r => r.map(v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n');
-}
 
-// ---------------------------------------------------------------- compact machine-readable data (for AI)
-function rdp(P, eps) {
-  if (P.length < 3) return P;
-  let dmax = 0, idx = 0; const [a, b] = [P[0], P[P.length - 1]];
-  for (let i = 1; i < P.length - 1; i++) { const d = distSeg(P[i][0], P[i][1], a[0], a[1], b[0], b[1]); if (d > dmax) { dmax = d; idx = i; } }
-  if (dmax <= eps) return [a, b];
-  return rdp(P.slice(0, idx + 1), eps).slice(0, -1).concat(rdp(P.slice(idx), eps));
-}
 const mm = v => { const r = Math.round(v / PT_PER_MM * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
 const P2 = (x, y) => mm(x) + ',' + mm(y);
 const m2 = v => (Math.round(v * 100) / 100).toFixed(2);
-function paperName(wpt, hpt) {
-  const w = wpt / PT_PER_MM, h = hpt / PT_PER_MM, L = Math.max(w, h), Sh = Math.min(w, h);
-  const A = [['A0', 1189, 841], ['A1', 841, 594], ['A2', 594, 420], ['A3', 420, 297], ['A4', 297, 210]];
-  for (const [n, l, s] of A) if (Math.abs(L - l) < 4 && Math.abs(Sh - s) < 4) return n + (w > h ? 'L' : 'P');
-  return Math.round(w) + 'x' + Math.round(h);
-}
-function scaleTxt(p) { const sc = S.scales[p]; return sc && sc.cal ? '1:' + Math.round(1000 * PT_PER_MM / sc.cal) + '(cal)' : '1:' + ((sc && sc.den) || 100); }
 const ltx = a => a.lt && a.lt !== 'cont' ? ` lt=${a.lt}*${a.lts || 1}` : '';
 function aiLines() {
   const items = S.anns.slice().sort((a, b) => a.page - b.page || a.no - b.no);
@@ -2093,55 +1396,8 @@ function aiLines() {
   return out;
 }
 let fontBytes = null;
-async function getFontBytes() {   // Thai font for the AI data page: inline base64 if present, else fonts/ folder
-  if (fontBytes) return fontBytes;
-  const b64 = ($('fontB64') ? $('fontB64').textContent : '').trim();
-  if (b64 && !b64.startsWith('%%')) { const bin = atob(b64); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return (fontBytes = u); }
-  try { const r = await fetch('fonts/Sarabun_400Regular.ttf'); if (r.ok) return (fontBytes = new Uint8Array(await r.arrayBuffer())); } catch (e) {}
-  return null;
-}
-async function addAiPage(doc) {
-  const {StandardFonts, rgb} = PDFLib;
-  let font, thai = false;
-  const fb = await getFontBytes();
-  if (fb && window.fontkit) { try { doc.registerFontkit(window.fontkit); font = await doc.embedFont(fb, {subset: true}); thai = true; } catch (e) { console.warn(e); } }
-  if (!font) font = await doc.embedFont(StandardFonts.Courier);
-  const W = 595.28, H = 841.89, M = 28, fs = 6.6, lh = 8.4, maxW = W - 2 * M;
-  const clean = s => thai ? s : s.replace(/[^\x20-\x7e]/g, '?');
-  const lines = [];
-  for (const raw of aiLines()) {
-    let s = clean(raw);
-    while (font.widthOfTextAtSize(s, fs) > maxW) {
-      let lo = 1, hi = s.length;
-      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (font.widthOfTextAtSize(s.slice(0, mid), fs) <= maxW) lo = mid; else hi = mid - 1; }
-      lines.push(s.slice(0, lo)); s = '  ' + s.slice(lo);
-    }
-    lines.push(s);
-  }
-  const per = Math.floor((H - 2 * M - 16) / lh);
-  for (let i = 0; i < lines.length; i += per) {
-    const p = doc.addPage([W, H]);
-    p.drawText(clean('ข้อมูลรายการแก้ไขสำหรับ AI / โปรแกรม (copy ข้อความในหน้านี้ไปใช้ได้)'), {x: M, y: H - M, size: 8, font, color: rgb(0.35, 0.35, 0.33)});
-    lines.slice(i, i + per).forEach((l, j) => p.drawText(l, {x: M, y: H - M - 16 - j * lh, size: fs, font, color: rgb(0, 0, 0)}));
-  }
-}
 
 const baseName = () => (S.name || 'แบบ').replace(/\.pdf$/i, '');
-async function saveFile(filename, data, mimeType) {
-  if (downloads) {
-    try { await downloads.save({filename, data}); toast('บันทึกไฟล์ ' + filename); return true; }
-    catch (e) {
-      if (e && e.code === 'declined') { toast('ยกเลิกการบันทึก'); return false; }
-      if (e && e.code === 'rate_limited') { toast('มีหน้าต่างบันทึกเปิดอยู่ ลองใหม่อีกครั้ง'); return false; }
-    }
-  }
-  try {
-    const blob = data instanceof Blob ? data : new Blob([data], {type: mimeType});
-    const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000); toast('ดาวน์โหลด ' + filename); return true;
-  } catch (e) { toast('หน้านี้บันทึกไฟล์ไม่ได้'); return false; }
-}
 
 // ================================================================ export PDF
 // mode 'clean' = black lines only, nothing added (no numbers, pages, attachments, metadata); 'markup' = colours + numbers + summary + AI page
@@ -2198,92 +1454,9 @@ async function exportPdf(mode = 'markup') {
   } catch (e) { console.error(e); toast('ส่งออกไม่สำเร็จ: ' + (e.message || e), 5000); }
   finally { btns.forEach((b, i) => { b.disabled = false; b.textContent = labels[i]; }); }
 }
-function overlayXObject(doc, cv) {
-  const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data;
-  const rgb = new Uint8Array(w * h * 3), al = new Uint8Array(w * h);
-  for (let i = 0, j = 0, q = 0; q < al.length; i += 4, j += 3, q++) { const a = d[i + 3]; al[q] = a; if (a) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; } else { rgb[j] = 255; rgb[j + 1] = 255; rgb[j + 2] = 255; } }
-  const ctx = doc.context;
-  const sm = ctx.register(ctx.flateStream(al, {Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceGray', BitsPerComponent: 8}));
-  return ctx.register(ctx.flateStream(rgb, {Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceRGB', BitsPerComponent: 8, SMask: sm}));
-}
-async function addSummary(doc) {
-  const W = 842, H = 595, k = 2.5, M = 36;
-  const items = S.anns.slice().sort((a, b) => a.page - b.page || a.no - b.no);
-  const cols = [['ลำดับ', 40], ['หน้า', 36], ['ประเภท', 110], ['รายละเอียด', 250], ['หมายเหตุ', 242], ['สถานะ', 92]];
-  const fs = 9.5, lh = 13;
-  const wrap = (t, w) => {
-    const out = []; for (const para of String(t || '').split('\n')) {
-      let line = ''; for (const ch of Array.from(para)) { if (measure(line + ch, fs) > w - 8 && line) { out.push(line); line = ch; } else line += ch; }
-      out.push(line);
-    } return out.length ? out : [''];
-  };
-  const rows = items.map(a => {
-    const cells = [String(a.no), String(a.page), TYPE_TH[a.type], describe(a), a.note || '', STAT_TH[a.status || 'open']];
-    const lines = cells.map((t, i) => wrap(t, cols[i][1])); return {a, lines, h: Math.max(...lines.map(l => l.length)) * lh + 8};
-  });
-  let idx = 0, pno = 0;
-  const total = (() => { let n = 0, i = 0; while (i < rows.length) { let y = M + 70; n++; let first = true; while (i < rows.length && (first || y + rows[i].h < H - M - 20)) { y += rows[i].h; i++; first = false; } } return n; })();
-  while (idx < rows.length) {
-    pno++;
-    const cv = document.createElement('canvas'); cv.width = W * k; cv.height = H * k; const c = cv.getContext('2d');
-    c.setTransform(k, 0, 0, k, 0, 0); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.fillStyle = '#111';
-    c.font = `700 16px ${FONT}`; c.fillText('สรุปรายการแจ้งแก้ไขแบบ', M, M + 8);
-    c.font = `400 10px ${FONT}`; c.fillStyle = '#444';
-    const by = $('oBy').value ? `  ผู้แจ้ง: ${$('oBy').value}` : '';
-    const done = items.filter(a => a.status === 'done').length;
-    c.fillText(`ไฟล์: ${S.name}   วันที่: ${new Date().toLocaleDateString('th-TH', {year: 'numeric', month: 'long', day: 'numeric'})}${by}`, M, M + 26);
-    c.fillText(`ทั้งหมด ${items.length} รายการ · แก้แล้ว ${done} · รอแก้ ${items.length - done}        หน้าสรุป ${pno}/${total}`, M, M + 40);
-    let y = M + 52, x = M;
-    c.fillStyle = '#1d1d1b'; c.fillRect(M, y, W - 2 * M, 18); c.fillStyle = '#fff'; c.font = `600 10px ${FONT}`;
-    for (const [h, w] of cols) { c.fillText(h, x + 4, y + 13); x += w; }
-    y += 18;
-    let first = true;
-    while (idx < rows.length && (first || y + rows[idx].h < H - M - 20)) {
-      const r = rows[idx]; first = false; x = M;
-      if (idx % 2) { c.fillStyle = '#f4f4f1'; c.fillRect(M, y, W - 2 * M, r.h); }
-      c.font = `400 ${fs}px ${FONT}`;
-      r.lines.forEach((ls, ci) => {
-        if (ci === 0) { c.fillStyle = r.a.color; c.beginPath(); c.arc(x + 14, y + 10, 7, 0, 7); c.fill(); c.fillStyle = '#fff'; c.font = `700 8px ${FONT}`; c.textAlign = 'center'; c.fillText(ls[0], x + 14, y + 13); c.textAlign = 'left'; c.font = `400 ${fs}px ${FONT}`; }
-        else { c.fillStyle = ci === 5 && r.a.status === 'done' ? '#0a8f3c' : ci === 5 && r.a.status === 'ask' ? '#c26d00' : '#111'; ls.forEach((l, li) => c.fillText(l, x + 4, y + 13 + li * lh)); }
-        x += cols[ci][1];
-      });
-      c.strokeStyle = '#ddd'; c.lineWidth = 0.5; c.beginPath(); c.moveTo(M, y + r.h); c.lineTo(W - M, y + r.h); c.stroke();
-      y += r.h; idx++;
-    }
-    const png = await doc.embedPng(await (await new Promise(r => cv.toBlob(r, 'image/png'))).arrayBuffer());
-    const p = doc.addPage([W, H]); p.drawImage(png, {x: 0, y: 0, width: W, height: H});
-  }
-}
 
 // ================================================================ images, clipboard
 const IMGC = new Map();
-function imgEl(src) { let im = IMGC.get(src); if (!im) { im = new Image(); im.onload = () => redraw(); im.src = src; IMGC.set(src, im); } return im; }
-function ensureImgs() { return Promise.all(S.anns.filter(a => a.type === 'img').map(a => { const im = imgEl(a.src); return im.complete ? null : new Promise(r => { im.addEventListener('load', r, {once: true}); im.addEventListener('error', r, {once: true}); }); })); }
-function viewCenter() { const sr = $('stage').getBoundingClientRect(), r = $('pagewrap').getBoundingClientRect(); const info = S.pages[S.page]; return [Math.max(0, Math.min(info.w, (sr.left + sr.width / 2 - r.left) / S.zoom)), Math.max(0, Math.min(info.h, (sr.top + sr.height / 2 - r.top) / S.zoom))]; }
-async function addImageFile(file, x, y) {
-  if (!S.pdf || !file) return;
-  try {
-    const url = URL.createObjectURL(file), im = new Image();
-    await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = url; });
-    const f = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
-    cv.width = Math.max(1, Math.round(im.naturalWidth * f)); cv.height = Math.max(1, Math.round(im.naturalHeight * f));
-    const cx = cv.getContext('2d'); if (file.type !== 'image/png') { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); } cx.drawImage(im, 0, 0, cv.width, cv.height);
-    URL.revokeObjectURL(url);
-    const png = file.type === 'image/png' && cv.width * cv.height < 900000, src = cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85);
-    const info = S.pages[S.page], W = Math.min(info.w * 0.35, cv.width * 0.6), H = W * cv.height / cv.width;
-    if (x == null) [x, y] = viewCenter();
-    const a = newAnn('img', {x: x - W / 2, y: y - H / 2, w: W, h: H, src});
-    commit(a); setTool('select'); setSel([a.id]); syncPanel(); renderList(); redraw(); toast('แทรกรูปแล้ว · ลากมุมเพื่อย่อ/ขยาย');
-  } catch (e) { toast('เปิดรูปไม่ได้'); }
-}
-function setClip(src, base, cut) {
-  if (!src.length) return;
-  S.clip = clone(src); S.clipBase = base || defaultBase(src); S.clipMark = '⟦markup ' + src.length + ' ' + uid() + '⟧'; S.clipSys = undefined;
-  try { navigator.clipboard.writeText(S.clipMark).catch(() => { S.clipSys = null; }); } catch (e) { S.clipSys = null; }
-  if (cut) delSel();
-  toast((cut ? 'ตัด ' : 'คัดลอก ') + src.length + ' รายการ · Ctrl+V แล้วคลิกจุดวาง (วางข้ามหน้าได้)');
-}
-function copySel(cut) { setClip(selAnns(), null, cut); }
 function pasteClip(pt) {
   if (!S.clip || !S.clip.length) return;
   temp = null; if (S.tool !== 'select') setTool('select');
@@ -2313,15 +1486,9 @@ $('fImg').onchange = async e => { const fs = [...e.target.files]; const c = view
 document.addEventListener('change', e => { const t = e.target; if (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && ['checkbox', 'range', 'file', 'number'].includes(t.type))) t.blur(); }, true);
 document.addEventListener('pointerup', e => { const b = e.target.closest && e.target.closest('button, .fu'); if (b) setTimeout(() => b.blur && b.blur(), 0); }, true);
 
-// ================================================================ wiring
-function pickPdf() { $('fPdf').value = ''; $('fPdf').click(); }
 $('bOpen').onclick = pickPdf; $('bOpen2').onclick = pickPdf;
 $('fPdf').onchange = e => { const f = e.target.files[0]; if (f) openPdf(f); };
 $('bImport').onclick = () => { if (!S.pdf) return toast('เปิด PDF ต้นฉบับก่อน แล้วค่อยนำเข้าข้อมูลสำรอง'); $('fJson').value = ''; $('fJson').click(); };
-async function importJsonFile(f) {
-  try { pushUndo(); const ok = loadBackup(JSON.parse(await f.text()), false); save(); renderList(); syncPanel(); scaleInfo(); redraw(); if (ok) toast(`นำเข้า ${S.anns.length} รายการ`); }
-  catch (er) { toast('อ่านไฟล์ไม่ได้: ' + er.message); }
-}
 $('fJson').onchange = e => { const f = e.target.files[0]; if (f) importJsonFile(f); };
 ['dragover', 'dragenter'].forEach(ev => $('stage').addEventListener(ev, e => { e.preventDefault(); }));
 $('stage').addEventListener('drop', e => {
@@ -2389,7 +1556,6 @@ window.addEventListener('keydown', e => {
   if (kk === 'v') { setTool('select'); return; }
   const t = TOOLS.find(t => t[2].toLowerCase() === kk); if (t) { setTool(t[0]); return; }
 });
-function placeCredit() { const r = $('stage').getBoundingClientRect(), c = $('credit'); c.style.left = Math.max(r.left + 6, r.right - c.offsetWidth - 22) + 'px'; c.style.top = (r.top + 8) + 'px'; }
 window.addEventListener('resize', placeCredit);
 window.addEventListener('resize', () => { if (S.pdf) { applySize(); redraw(); clearTimeout(zoomAt._t); zoomAt._t = setTimeout(renderPage, 160); } });
 let scrollRaf = 0;

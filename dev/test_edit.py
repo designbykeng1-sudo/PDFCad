@@ -67,12 +67,14 @@ async def main():
         # undo works
         await pg.evaluate("undo()"); r = await pg.evaluate("S.anns.filter(a=>a.type==='rectl').length")
         check('undo restores rectangle', r == 1, r)
-        # DXF export (download)
+        # DXF export (download) — Thai text must be written as \U+XXXX (R12 ASCII)
+        await pg.evaluate("""() => { const t = newAnn('text', {x: 300, y: 500, text: 'ห้องนอน 1'}); t.page = S.page; t.layer = S.curLayer; commit(t); }""")
         async with pg.expect_download() as dl:
             await pg.evaluate("exportDxf(false)")
         d = await dl.value; path = os.path.join(OUT, 'edit_test.dxf'); await d.save_as(path)
         txt = open(path, encoding='utf-8').read()
         check('DXF has entities', txt.count('\nLINE\n') >= 5 and 'EOF' in txt, txt.count('\nLINE\n'))
+        check('DXF Thai text encoded', '\\U+0E2B' in txt and 'ห้อง' not in txt, [l for l in txt.split('\n') if 'U+' in l or 'ห' in l][:2])
         await pg.screenshot(path=os.path.join(OUT, 'edit_test.png'))
         print('page errors:', errs or 'none'); print('outside requests:', ext or 'none')
         if errs or ext: fails.append('errors')
