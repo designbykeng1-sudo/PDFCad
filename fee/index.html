@@ -51,6 +51,7 @@ label.l{display:block;font-size:14px;color:var(--g);margin:10px 0 4px}
 .opt input{width:20px;height:20px;accent-color:var(--ink);flex:none}
 .opt .t{flex:1}.opt .p{color:var(--g);font-size:14px}.opt.off{opacity:.45}
 .opt:focus-within{outline:2px solid var(--ink)}
+.tw{display:grid;gap:10px;margin-top:12px}.tw .cs{justify-content:space-between}.tw select{max-width:62%}
 .uc{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:4px 0 6px}.cs{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--g)}.cs select{font:inherit;font-size:16px;min-height:42px;padding:0 10px;border:1px solid var(--ink);border-radius:999px;background:var(--bg);color:var(--ink)}
 .sg{margin-top:10px}.sgh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 0}.seg.sm button{padding:6px 12px;min-height:40px}
 </style>
@@ -59,6 +60,7 @@ label.l{display:block;font-size:14px;color:var(--g);margin:10px 0 4px}
 <fieldset><legend data-t="kind"></legend>
  <div class="seg" role="group"><button type="button" id="tTH" aria-pressed="true" data-t="kTH"></button><button type="button" id="tEN" aria-pressed="false" data-t="kEN"></button></div>
  <input type="hidden" id="kind" value="th">
+ <div id="typeW" class="tw"><label class="cs"><span data-t="bTypeL"></span><select id="bType"></select></label><label class="cs"><span data-t="sTypeL"></span><select id="sType"></select></label></div>
 </fieldset>
 <fieldset><legend data-t="areaBud"></legend>
  <div class="uc"><div class="seg" role="group" aria-label="Unit"><button type="button" id="uM" aria-pressed="true">m²</button><button type="button" id="uF" aria-pressed="false">ft²</button></div>
@@ -168,7 +170,7 @@ textarea{width:100%;min-height:220px;border:1px solid var(--r);border-radius:6px
 <script>
 {
 const T={
- th:{title:'ประมาณการค่าออกแบบ',kind:'ประเภทงาน',kTH:'งานไทย',kEN:'งานต่างประเทศ',areaBud:'พื้นที่และงบก่อสร้าง',area:'พื้นที่ใช้สอย',sqm:'ตร.ม.',ppm:'ค่าก่อสร้างต่อ ตร.ม.',thbsqm:'บาท/ตร.ม.',budget:'งบก่อสร้าง',thb:'บาท',
+ th:{title:'ประมาณการค่าออกแบบ',kind:'ประเภทงาน',bTypeL:'ประเภทอาคาร',sTypeL:'ระบบโครงสร้าง',kTH:'งานไทย',kEN:'งานต่างประเทศ',areaBud:'พื้นที่และงบก่อสร้าง',area:'พื้นที่ใช้สอย',sqm:'ตร.ม.',ppm:'ค่าก่อสร้างต่อ ตร.ม.',thbsqm:'บาท/ตร.ม.',budget:'งบก่อสร้าง',thb:'บาท',
   hint:'แก้ช่องไหนก็ได้ อีกช่องคำนวณให้เอง (งบ = พื้นที่ × ราคาต่อ ตร.ม.)',services:'งานที่รวมในราคา',payPlan:'แบ่งชำระ',p2:'2 งวด',p3:'3 งวด',p4:'4 งวด',
   extra:'ส่วนลดและชื่อลูกค้า',disc:'ส่วนลด',client:'ชื่อลูกค้า (ใส่หรือไม่ใส่ก็ได้)',perSqmU:'ต่อ ตร.ม. (บาท)',cardH:'ประมาณการค่าออกแบบ',budgetU:'งบก่อสร้าง (บาท)',item:'รายการ',rate:'อัตรา',total:'รวมค่าบริการ',
   save:'บันทึกเป็นรูป',msgH:'ข้อความส่งลูกค้า',copy:'คัดลอกข้อความ',line:'ส่งทาง LINE',wa:'ส่งทาง WhatsApp',editHint:'แก้ข้อความในกล่องก่อนส่งได้',
@@ -180,7 +182,7 @@ const T={
   sign:'เซ็นรับรองแบบ',signHint:'คิดเหมาต่อรายการ ตามระดับใบอนุญาต',eng:'วิศวกรโยธา',arch:'สถาปนิก',lv1:'ภาคี',lv2:'สามัญ',lv3:'วุฒิ',sD:'ผู้ออกแบบ (น.2)',sS:'ผู้ควบคุมงาน (น.4)',lump:'เหมา',
   signName:(p,r,lv)=>`เซ็นรับรอง ${p==='e'?'วิศวกร':'สถาปนิก'}${['','ภาคี','สามัญ','วุฒิ'][lv]} · ${r==='d'?'ผู้ออกแบบ':'ผู้ควบคุมงาน'}`,
   portH:'ดูผลงาน',portP:'รวมงาน 3D แบบก่อสร้าง รายการคำนวณ และ BOQ',portB:'เปิดโฟลเดอร์ผลงาน',portMsg:'ดูผลงานของเรา: '},
- en:{title:'Design fee estimate',kind:'Project type',kTH:'Thailand',kEN:'International',areaBud:'Area and budget',area:'Floor area',sqm:'m²',ppm:'Construction cost per m²',thbsqm:'THB/m²',budget:'Construction budget',thb:'THB',
+ en:{title:'Design fee estimate',kind:'Project type',bTypeL:'Building type',sTypeL:'Structural system',kTH:'Thailand',kEN:'International',areaBud:'Area and budget',area:'Floor area',sqm:'m²',ppm:'Construction cost per m²',thbsqm:'THB/m²',budget:'Construction budget',thb:'THB',
   hint:'Edit any field and the other updates (budget = area × cost per m²)',services:'Included services',payPlan:'Payment plan',p2:'2 parts',p3:'3 parts',p4:'4 parts',
   extra:'Discount and client',disc:'Discount',client:'Client name (optional)',perSqmU:'Per m² (THB)',cardH:'Fee estimate',budgetU:'Budget (THB)',item:'Service',rate:'Rate',total:'Total fee',
   save:'Save as image',msgH:'Message to client',copy:'Copy message',line:'Send via LINE',wa:'Send via WhatsApp',editHint:'You can edit the message before sending',
@@ -194,6 +196,11 @@ const T={
   portH:'Portfolio',portP:'3D, construction drawings, calculations and BOQ samples',portB:'Open portfolio folder',portMsg:'See our work: '}};
 const LV={1:4000,2:5000,3:10000};
 const FX={THB:1,USD:33.95,EUR:36.7,GBP:44,AUD:22.3};const SQF=10.7639;
+const BT=[['house','บ้านพักอาศัย','House',1],['row','ทาวน์โฮม / อาคารพาณิชย์ / หอพัก','Townhouse / shophouse / dormitory',.9],['bldg','สำนักงาน / ร้านค้า / อาคารสาธารณะ','Office / retail / public building',1.15],['wh','โกดัง / โรงงาน','Warehouse / factory',.55],['reno','ต่อเติม / รีโนเวท','Extension / renovation',1.3]];
+const STY=[['rc','คอนกรีตเสริมเหล็ก','Reinforced concrete',1],['steel','โครงสร้างเหล็ก','Steel frame',1.15],['mix','ผสม คสล. + เหล็ก','Concrete + steel',1.2],['wood','โครงสร้างไม้','Timber',1.1],['pre','สำเร็จรูป / น็อคดาวน์','Precast / knock-down',.7]];
+const fillSel=(id,a)=>{const e=$(id),v=e.value||a[0][0],li=L()==='th'?1:2;e.innerHTML=a.map(x=>`<option value="${x[0]}">${x[li]}${x[3]!==1?' (×'+x[3].toFixed(2)+')':''}</option>`).join('');e.value=v};
+const mB=()=>(BT.find(x=>x[0]===$('bType').value)||BT[0])[3],mS=()=>(STY.find(x=>x[0]===$('sType').value)||STY[0])[3],effR=x=>+(x.r*mB()*(x.k==='st'?mS():1)).toFixed(3);
+const tyTxt=l=>(BT.find(x=>x[0]===$('bType').value)||BT[0])[l==='th'?1:2]+' · '+(STY.find(x=>x[0]===$('sType').value)||STY[0])[l==='th'?1:2];
 const PU=u=>u*FX.USD/Rt()*($('unit').value==='f'?1:SQF);
 const PL=u=>{const v=PU(u);return (v<100?v.toFixed(2):f(v))+' '+cL()+'/'+uL()};
 const Rt=()=>$('cur').value==='THB'?1:(n($('rate').value)||FX[$('cur').value]);
@@ -226,13 +233,13 @@ function ui(){
 $('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$('ppm').value=f(+b.dataset.v);fromPpm()});
 function drawOpts(){
  const k=$('kind').value,l=L();
- $('opts').innerHTML=RATES[k].map(x=>`<label class="opt ${off[k+x.k]?'off':''}"><input type="checkbox" id="o_${k}_${x.k}" data-k="${k+x.k}" ${off[k+x.k]?'':'checked'}><span class="t">${x[l]}</span><span class="p num">${x.u!=null?PL(x.u):x.r.toFixed(2)+'%'}</span></label>`).join('');
+ $('opts').innerHTML=RATES[k].map(x=>`<label class="opt ${off[k+x.k]?'off':''}"><input type="checkbox" id="o_${k}_${x.k}" data-k="${k+x.k}" ${off[k+x.k]?'':'checked'}><span class="t">${x[l]}</span><span class="p num">${x.u!=null?PL(x.u):effR(x).toFixed(2)+'%'}</span></label>`).join('');
 }
 $('opts').addEventListener('change',e=>{const c=e.target;if(c.dataset.k){off[c.dataset.k]=!c.checked;drawOpts();calc()}});
 function fromPpm(){$('budget').value=f(Math.round(n($('area').value)*n($('ppm').value)));keep();calc()}
 function fromBudget(nk){const a=n($('area').value),v=a?n($('budget').value)/a:0;$('ppm').value=v<1000?v.toLocaleString('en-US',{maximumFractionDigits:2}):f(v);if(nk!==true)keep();calc()}
 $('area').addEventListener('input',fromPpm);$('ppm').addEventListener('input',fromPpm);$('budget').addEventListener('input',()=>fromBudget());
-$('disc').addEventListener('input',()=>{keep();calc()});$('client').addEventListener('input',calc);
+$('disc').addEventListener('input',()=>{keep();calc()});$('bType').addEventListener('change',()=>{drawOpts();calc()});$('sType').addEventListener('change',()=>{drawOpts();calc()});$('client').addEventListener('input',calc);
 for(const i of['budget','disc'])$(i).addEventListener('blur',()=>{const e=$(i);if(n(e.value))e.value=f(n(e.value))});
 function seg(ids,hid,vals,after){
  const set=v=>{$(hid).value=v;ids.forEach((id,i)=>$(id).setAttribute('aria-pressed',String(vals[i])===String(v)));after()};
@@ -256,7 +263,8 @@ function split(tot,plan){const ps=PLANS[plan];let left=tot;return ps.map(([p,a,b
 function calc(){
  const t=tx(),l=L(),k=$('kind').value,area=n($('area').value),bud=n($('budget').value),ppm=area?bud/area:0,disc=n($('disc').value);
  const intl=k==='en';$('budW').hidden=intl;$('intlHint').hidden=!intl;document.querySelectorAll('.kb').forEach(e=>e.hidden=intl);
- const items=RATES[k].filter(x=>!off[k+x.k]).map(x=>intl?{...x,r:null,rl:PL(x.u),a:Math.round(area*PU(x.u))}:{...x,a:Math.round(bud*x.r/100)});
+ fillSel('bType',BT);fillSel('sType',STY);$('typeW').hidden=intl;
+ const items=RATES[k].filter(x=>!off[k+x.k]).map(x=>{if(intl)return{...x,r:null,rl:PL(x.u),a:Math.round(area*PU(x.u))};const r=effR(x);return{...x,r,a:Math.round(bud*r/100)}});
  $('signF').hidden=k!=='th';
  const el=+$('engLv').value,al=+$('archLv').value;
  const sv=lv=>Math.round(LV[lv]/Rt());
@@ -267,7 +275,7 @@ function calc(){
  $('rateRow').hidden=$('cur').value==='THB';$('rateL').textContent='1 '+$('cur').value+' =';
  document.querySelectorAll('[data-x=u]').forEach(e=>e.textContent=UL);document.querySelectorAll('[data-x=c]').forEach(e=>e.textContent=CL);document.querySelectorAll('[data-x=cu]').forEach(e=>e.textContent=CL+'/'+UL);
  document.querySelectorAll('[data-x=pl]').forEach(e=>e.textContent=(l==='th'?'ต่อ ':'Per ')+UL+' ('+CL+')');document.querySelectorAll('[data-x=bl]').forEach(e=>e.textContent=(l==='th'?'งบก่อสร้าง':'Budget')+' ('+CL+')');
- $('sKind').textContent=t.subK[k];$('sClient').textContent=nm?(l==='th'?'ลูกค้า: ':'For: ')+nm:'';
+ $('sKind').textContent=t.subK[k]+(intl?'':' · '+tyTxt(l));$('sClient').textContent=nm?(l==='th'?'ลูกค้า: ':'For: ')+nm:'';
  $('oArea').textContent=f(area)+' '+UL;$('oPpm').textContent=ppm<1000?ppm.toLocaleString('en-US',{maximumFractionDigits:2}):f(ppm);$('oBud').textContent=f(bud);
  $('rows').innerHTML=items.map(x=>`<tr><td>${x[l].split(' · ').map((p,j)=>j?`<span style="white-space:nowrap">· ${p}</span>`:p).join(' ')}</td><td class="r rt num">${x.rl||(x.r==null?t.lump:x.r.toFixed(2)+'%')}</td><td class="r num">${f(x.a)}</td></tr>`).join('')||`<tr><td colspan="3">${t.none}</td></tr>`;
  $('discRow').hidden=!disc;$('oDisc').textContent='-'+f(disc);
@@ -276,12 +284,12 @@ function calc(){
  $('note').textContent=t.note(k);
  let s;
  if(l==='th'){
-  s=`${nm?'เรียน '+nm+'\n\n':''}ประมาณการค่าออกแบบและเขียนแบบ\nSarto Architect · architecture & structure\n\nพื้นที่ใช้สอย ${f(area)} ${UL}${intl?'':`\nงบก่อสร้างประมาณ ${f(bud)} ${CL} (≈ ${ppm<1000?ppm.toFixed(2):f(ppm)} ${CL}/${UL})`}\n\n`+
+  s=`${nm?'เรียน '+nm+'\n\n':''}ประมาณการค่าออกแบบและเขียนแบบ\nSarto Architect · architecture & structure\n\n${intl?'':'ประเภทอาคาร '+tyTxt('th')+'\n'}พื้นที่ใช้สอย ${f(area)} ${UL}${intl?'':`\nงบก่อสร้างประมาณ ${f(bud)} ${CL} (≈ ${ppm<1000?ppm.toFixed(2):f(ppm)} ${CL}/${UL})`}\n\n`+
    items.map((x,i)=>`${i+1}. ${x.th} (${x.rl||(x.r==null?'เหมา':x.r.toFixed(2)+'%')})  ${f(x.a)} ${CL}`).join('\n')+(disc?`\nส่วนลด -${f(disc)} ${CL}`:'')+
    `\n\nรวมค่าบริการประมาณ ${f(tot)} ${CL}\n\nแบ่งชำระ ${pays.length} งวด\n`+pays.map((x,i)=>`งวด ${i+1} (${x.p}%) ${f(x.v)} ${CL} · ${x.th}`).join('\n')+
    `\n\n${intl?'เป็นราคาประมาณการ คิดตามพื้นที่ใช้สอย ไม่รวมค่าเซ็นรับรองแบบโดยสถาปนิก/วิศวกรท้องถิ่น':'เป็นราคาประมาณการ คิดจาก % ของงบก่อสร้าง และปรับตามงบจริงจาก BOQ'}\nเมื่อยืนยันงาน จะออกใบเสนอราคาฉบับจริงให้ครับ\n\n${t.portMsg}https://drive.google.com/drive/folders/16wXSb9xdDxfNrq8LYh_-9nvGTILl_QJb`;
  }else{
-  s=`${nm?'Dear '+nm+',\n\n':''}Design & drafting fee estimate\nSarto Architect · architecture & structure\n\nFloor area: ${f(area)} ${UL}${intl?'':`\nConstruction budget: approx. ${CL} ${f(bud)} (≈ ${CL} ${ppm<1000?ppm.toFixed(2):f(ppm)}/${UL})`}\n\n`+
+  s=`${nm?'Dear '+nm+',\n\n':''}Design & drafting fee estimate\nSarto Architect · architecture & structure\n\n${intl?'':'Building: '+tyTxt('en')+'\n'}Floor area: ${f(area)} ${UL}${intl?'':`\nConstruction budget: approx. ${CL} ${f(bud)} (≈ ${CL} ${ppm<1000?ppm.toFixed(2):f(ppm)}/${UL})`}\n\n`+
    items.map((x,i)=>`${i+1}. ${x.en} (${x.rl||(x.r==null?'lump sum':x.r.toFixed(2)+'%')})  ${CL} ${f(x.a)}`).join('\n')+(disc?`\nDiscount: -${CL} ${f(disc)}`:'')+
    `\n\nEstimated total: ${CL} ${f(tot)}\n\nPayment in ${pays.length} parts\n`+pays.map((x,i)=>`${i+1}. ${x.p}%  ${CL} ${f(x.v)} · ${x.en}`).join('\n')+
    `\n\n${intl?'This is an estimate based on a remote design rate per floor area. It excludes the local architect/engineer (PE) stamp.':'This is an estimate based on a percentage of the construction budget, adjusted to the final BOQ.'} A formal quotation follows once the project is confirmed.\n\n${t.portMsg}https://drive.google.com/drive/folders/16wXSb9xdDxfNrq8LYh_-9nvGTILl_QJb`;
